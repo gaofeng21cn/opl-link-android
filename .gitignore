@@ -1,0 +1,24 @@
+# Gradle & Android Studio
+.gradle/
+**/build/
+local.properties
+*.keystore
+*.jks
+.idea/
+*.iml
+captures/
+*.hprof
+
+# Android artifacts & local runtime rootfs
+*.apk
+*.aab
+*.apks
+rootfs/
+
+# Node & test scratch
+node_modules/
+tmp/
+.codegraph/
+.env
+.env.*
+.DS_Store

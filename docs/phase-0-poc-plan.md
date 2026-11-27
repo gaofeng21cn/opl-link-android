@@ -1,0 +1,80 @@
+# Phase 0：ARM64 AVD 本机 Codex + OPL Studio PoC 执行手册
+
+**目标**：在大重构收尾后第一时间启动，用 **2–3 天** 在 Apple Silicon Mac 的 ARM64 Android 15/16 AVD 上以最小代价验证物理底线，确定 Phase 2 本机节点（`PRoot` + 精简 ARM64 rootfs + `opl-studio` + `@openai/codex`）的 **Go / No-Go** 结论。
+
+> 本阶段不编写完整产品 UI，只验证运行时、网络 DNS、进程稳定性与资源开销；所有验证结论按 [`testing-and-avd.md`](testing-and-avd.md) 标注为 `emulator_qualified`。
+
+---
+
+## 1. 精简 ARM64 Rootfs 构建清单
+
+在 Mac（Docker buildx `linux/arm64`）上基于 `node:26-bookworm-slim` 构建最小验证 tarball，严禁打包任何桌面重依赖：
+
+| 类别 | 精确组件清单 | 裁剪说明 |
+| --- | --- | --- |
+| **基础层** | Debian Bookworm slim (`linux/arm64`) + `ca-certificates` + `git` + `curl` | 体积最小且完全对齐 `opl-studio/Dockerfile` ABI |
+| **Node 运行时** | Node.js 26 (`linux-arm64`) | 驱动 `opl-studio` headless 与 `opl` CLI |
+| **Codex 执行器** | `@openai/codex`（精确锁定版本，`aarch64-unknown-linux-musl`） | 必须与当前 `one-person-lab-app` 冻结清单一致 |
+| **Studio 核心** | `opl-studio` 剥离桌面重包：`src/host/`、`scripts/headless/`、`packages/`、`plugins/core/{opl-codex-native,opl-dsh-tool-mcp,opl-framework-bridge,opl-host-core,opl-web-routes,opl-studio-client}`、`dist/webui` | **剔除**：`electron`、`@deepseek-ai/dsh-cua-*`、`@deepseek-ai/libreoffice-kit`、`@roamhq/wrtc`、`sherpa-onnx`、`@playwright/mcp`、大型媒体素材与常驻 Temporal worker |
+| **Framework** | `opl-framework` 核心 CLI（`--omit=dev`） | 仅验证 `opl app state --profile fast --json` 与核心动作，不拉取 Chromium / Python 全家桶 |
+
+---
+
+## 2. AVD 宿主拉起验证（最小 Kotlin Shell 或 `adb shell` 验证器）
+
+1. **准备两套标准 AVD**：按 [`testing-and-avd.md`](testing-and-avd.md) 创建 `xiaomi-flagship-phone-api35` 与 `xiaomi-flagship-tablet-api35`（`arm64-v8a`）。
+2. **模拟真实应用沙箱约束**：
+   - rootfs 解包至应用私有目录 `filesDir/rootfs/`（绝不放 `/sdcard`）；
+   - 通过应用 `nativeLibraryDir`（`jniLibs/arm64-v8a/libproot.so` + loader）在 `targetSdk = 35` 下拉起 PRoot 进程（验证高 `targetSdk` + `W^X` 是否阻断 `execve`，记录是否需要特殊装载器）。
+3. **DNS 与环境注入**：
+   - 将 AVD 当前 DNS 动态写入 rootfs `/etc/resolv.conf`；
+   - 分别测试默认双栈解析与追加 `options no-aaaa` 的稳定性。
+
+---
+
+## 3. 必跑 4 项技术探针
+
+| 探针编号 | 验证步骤 | 观测数据与采样方法 |
+| --- | --- | --- |
+| **Probe-1**<br>Studio Headless 启动 | 在 PRoot 内执行 `node scripts/headless/run.mjs`（绑定 `127.0.0.1` 随机端口），请求 `/healthz` 与 `/api/link/bootstrap` | 记录冷启动耗时（进程拉起到 `/healthz` 返回 `200 OK`）与首次解包后磁盘总占用 |
+| **Probe-2**<br>Codex 10 轮实跑 | 通过 `opl-codex-native` 拉起 `codex app-server`（`:danger-full-access`），在 `filesDir/workspaces/poc` 执行 **10 轮连续真实对话**（包含 HTTPS 访问大模型 API、`git status`、写入并读取工作区文件） | 检查是否有 `EAI_AGAIN`、TLS 证书错误、`seccomp` 死循环、`getcwd()` 失败或编码乱码 |
+| **Probe-3**<br>Framework CLI 延迟 | 在 PRoot 内执行 `opl app state --profile fast --json` | 记录退出码、完整 JSON 有效性及单次执行耗时 |
+| **Probe-4**<br>后台 15 分钟保活与水位 | 保持本机节点挂起并将 AVD 切至后台 + `adb shell dumpsys deviceidle force-idle` 模拟 Doze 15 分钟，恢复前台并再次执行 1 轮对话 | 记录 `adb shell dumpsys meminfo <pkg>` RSS 内存、`ps` 峰值子进程数（对比 Android 32 上限）与恢复耗时 |
+
+---
+
+## 4. Go / No-Go 量化门槛
+
+| 指标项 | Go（通过门槛） | 触发降级或重评估条件 |
+| --- | --- | --- |
+| **冷启动耗时** | `< 10 秒`（理想 `< 8 秒`） | `> 15 秒` 须调查 Node/Studio 预热裁剪 |
+| **空闲常驻内存 (RSS)** | `< 500 MiB`（对话峰值 `< 1.2 GiB`） | 空闲即超过 `700 MiB` 须进一步剥离 Studio 内存常驻插件 |
+| **DNS / 内核致命错误** | `0` 次不可恢复 `EAI_AGAIN` / `seccomp` 崩溃 | 若高 `targetSdk=35` 下无法拉起 PRoot 子二进制，记录精确 `errno` / SELinux avc 日志并决策调整装载策略或变体边界 |
+| **峰值子进程数** | `<= 16`（远低于 Android 32 上限，留足 50% 余量） | `>= 22` 须收紧 MCP/工具并发并关闭后台辅助进程 |
+| **15 分钟后台存活与恢复** | 不崩溃，回前台可在 `5 秒` 内恢复对话或干净重启接管原 `threadId` | 出现历史文件损坏或端口死锁为 **No-Go 阻塞项** |
+
+### PoC 验收回执格式
+
+Phase 0 结束后在本地临时目录（勿提交敏感 Token）保存如下结构化 JSON 回执并在 PR 中汇总指标：
+
+```json
+{
+  "schema": "opl_link_android_phase0_poc.v1",
+  "qualification_scope": "emulator_qualified",
+  "avd_profile": "xiaomi-flagship-phone-api35",
+  "android_api": 35,
+  "target_sdk": 35,
+  "codex_version": "<exact-version>",
+  "cold_start_ms": 0,
+  "idle_rss_mb": 0,
+  "peak_rss_mb": 0,
+  "peak_child_processes": 0,
+  "probe_results": {
+    "studio_healthz": "pass",
+    "codex_10_turn_io_https": "pass",
+    "opl_app_state_fast": "pass",
+    "doze_15m_recovery": "pass"
+  },
+  "verdict": "go"
+}
+```

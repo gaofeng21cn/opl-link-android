@@ -1,0 +1,159 @@
+# OPL Link Android 架构蓝图
+
+本文档面向后续实施 Agent（如 Codex）定义 `opl-link-android` 的模块化工程边界、完整跨端协议规范、密钥与生命周期设计，以及 Phase 2 本机 `OPL Studio / Codex` 运行时宿主的精确架构。
+
+跨端机器合同权威位于 `one-person-lab-app`：[`app-remote-companion.json`](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion.json)、[`app-remote-companion-wire.json`](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-wire.json)、[`app-remote-companion-internet.json`](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-internet.json) 与 [`app-remote-companion-extensions.json`](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-extensions.json)。本地蓝图清单见 [`contracts/android-blueprint.json`](../contracts/android-blueprint.json)。
+
+---
+
+## 1. Gradle 多模块工程蓝图
+
+工程采用 Kotlin + Gradle Kotlin DSL（`settings.gradle.kts`），严格隔离纯协议逻辑、平台传输层、可选本机容器宿主与自适应 Compose UI：
+
+```mermaid
+flowchart TB
+    App["app (base / localHost flavors, AndroidManifest, DI, MainActivity)"]
+    UI["feature:companion-ui (Compose + M3 Adaptive, Markdown, QR, Tablet WebView)"]
+    Transport["core:link-transport (WSS, WebRTC DataChannel, Noise_IK, Keystore, Gateway)"]
+    LocalRuntime["core:local-runtime (Phase 2 only: LocalHostRuntimeAdapter, PRoot, DNS, FGS, DocumentsProvider)"]
+    Protocol["core:link-protocol (Pure Kotlin JVM: Wire v2, Strict JSON, RTCH/DSHF, Projections)"]
+
+    App --> UI
+    App --> Transport
+    App -.->|"仅 localHost flavor 编译接入"| LocalRuntime
+    UI --> Protocol
+    UI --> Transport
+    Transport --> Protocol
+    LocalRuntime --> Protocol
+```
+
+### 模块边界硬规则
+
+| Gradle 模块 | 允许依赖 | 严禁依赖与职责边界 |
+| --- | --- | --- |
+| **`:core:link-protocol`** | 纯 Kotlin 标准库、加密原语抽象/纯 JVM 单元测试库 | **禁止导入任何 `android.*` 类**；保证所有 wire 解析、分片、Noise 状态机校验与 canonical 投影在本地 JVM 与 Linux CI 秒级跑通，并直接对接 [`fixtures/protocol/noise-ik.json`](../fixtures/protocol/noise-ik.json) |
+| **`:core:link-transport`** | `:core:link-protocol`、Android Keystore、`ConnectivityManager`、WSS、WebRTC DataChannel | 持有 `HostSession` 状态机、epoch 隔离、Noise 通道、ICE/TURN 调度、分段上传/下载与 Gateway HTTP 客户端；禁止包含 UI 组件 |
+| **`:core:local-runtime`** | `:core:link-protocol`、Android Service / SAF / `DocumentsProvider` / `libproot.so` | **仅接入 `localHost` flavor，绝不进入 `base` 商店合规构建**；封装 `LocalHostRuntimeAdapter`，绝不包含第二套对话模型或历史数据库 |
+| **`:feature:companion-ui`** | `:core:link-protocol`、`:core:link-transport`（只读抽象状态接口）、Jetpack Compose + M3 Adaptive | 持有 ViewModel、三态窗口自适应布局、Markdown 渲染、审批/问题面板、文件卡片、诊断页与平板受限 WebView 桥 |
+| **`:app`** | 全部目标模块（按 `base` / `localHost` flavor 组装） | 提供 `Application`、`MainActivity`（`enableEdgeToEdge`）、依赖注入根与 BuildConfig 标志 |
+
+### 构建规格与变体
+
+- `minSdk = 29`（Android 10+）、`compileSdk = 35`、`targetSdk = 35`
+- 主 ABI：`arm64-v8a`（所有打包 `.so` 必须通过 **16KB 内存页对齐**校验）
+- Product Flavors（`distribution` 维度）：
+  - `base`：Phase 1 首发，不含 `libproot.so` 与动态二进制下载器，满足 Google Play 与主流商店合规基线；
+  - `localHost`：Phase 2 侧载增强，打包 `jniLibs/arm64-v8a/libproot.so` 与 `LocalHostRuntimeAdapter` 实现。
+
+---
+
+## 2. 跨端协议与安全传输规范（与 iOS `LinkCore` 严格对等）
+
+### 2.1 服务端点与认证隔离
+
+- 固定默认服务原点（Release 不可由前端配置修改，且拒绝全部 HTTP 重定向）：
+  - OPL Gateway：`https://gateway.medopl.com`
+  - OPL Link Relay：`https://link.medopl.com`（控制信道 `WSS /ws/v1/connect`，带 `X-OPL-Account` 路由提示头）
+- Debug loopback 例外：仅允许显式开关打开 `http://127.0.0.1:<port>` 用于本地/AVD 联调与 Phase 2 本机节点，**绝不放行普通局域网明文 HTTP**。
+
+**Relay & 账号发现路由（`opl_link_internet.v1`）**：
+- `GET /api/v1/link/account/hosts`（`gateway_account_access_token`）-> `{ accountScope, items: [{ deviceId, name, identityKey, online, lastSeenAt }] }`
+- `POST /api/v1/link/account/enroll`（`gateway_account_access_token`，body：`{ hostDeviceId, device }`）-> `{ serverUrl, accountScope, hostDeviceId, ...credentials }`
+- `POST /api/v1/link/enroll`（备用扫码，`X-OPL-Account` header，body：`enrollmentToken + device`）
+- `POST /api/v1/auth/refresh`（`X-OPL-Account` header）
+- `DELETE /api/v1/link/account/session/:clientId`（账号退出时停用授权并作废传输凭据）
+- `DELETE /api/v1/link/devices/:id`（撤销客户端授权）
+- `GET /api/v1/me`、`GET /api/v1/devices`、`GET /api/v1/devices/:id`、`GET /api/v1/devices/:id/presence`
+- `GET /api/v1/turn/credentials?connection_id=<id>`（获取短期 TURN 凭据，绝不持久化或打印日志）
+
+### 2.2 加密隧道内的 Loopback 业务路由（`opl_link_studio_wire.v2`）
+
+所有加密业务请求经 `DSH Remote v1` loopback 隧道发往虚拟目标 `http://127.0.0.1:43177`（严格校验路径前缀 `/api/link/`，禁止通用端口代理）：
+
+- 客户端业务路由：
+  - `POST /api/link/account/claim`（`{ deviceName }`，校验 pinned Noise peer 与精确主机授权）
+  - `POST /api/link/claim`（扫码单次 code 兑换 `{ code, deviceName }` -> `{ schema, token, expiresAt, device, host }`）
+  - `GET /api/link/bootstrap`、`POST /api/link/invoke`、`GET /api/link/events`（SSE）、`POST /api/link/disconnect`
+  - `POST /api/link/uploads`、`PUT /api/link/uploads/:id`、`GET /api/link/uploads/:id`、`DELETE /api/link/uploads/:id`
+  - `GET /api/link/download`（带 `threadId, relativePath, offset, length` 分段下载，首片后必带 `If-Match`，文件变更返回 `412` 并删 `.part`）
+- **`POST /api/link/invoke` 严格 13 方法闭集白名单**：
+  1. `listThreads`
+  2. `readThread`
+  3. `startTurn`
+  4. `steerTurn`
+  5. `interruptTurn`
+  6. `listPendingServerRequests`
+  7. `respondToServerRequest`
+  8. `readCodexModels`
+  9. `listThreadWorkspace`
+  10. `readThreadWorkspaceFile`
+  11. `readThreadWorkspaceGit`
+  12. `renameThread`
+  13. `setArchived`
+
+### 2.3 自动选路、分片与严格解码指标（数值不得漂移）
+
+| 机制 | 精确协议约束 |
+| --- | --- |
+| **选路瀑布流** | 1) Direct（`STUN + host` 候选，直连超时 `6–12s`，无 STUN/TURN 限 `4s`）-> 2) `TURN-only`（仅服务下发 TURN 能力时启用）-> 3) `WSS Relay-only`。**每次降级或切路必须关闭旧连接，重建全新 `connectionId`、`Noise` 握手与 `epoch`** |
+| **WebRTC DataChannel** | 仅创建可靠有序的 `dsh` DataChannel，**禁止创建音视频轨道或申请麦克风/摄像头权限**（扫码相机权限单独隔离）。`RTCH` 封装：`12-byte` header、`8 KiB` chunk、`4 MiB` 最大消息 / `8` 并行重组 / `30s` 超时、发送积压保护与 `15s` 发送超时 |
+| **Noise_IK 通道** | `Noise_IK_25519_ChaChaPoly_SHA256`；Prologue 严格遵循 DSH Remote v1 绑定 `connectionId`、`hostDeviceId`、`clientDeviceId`（见 [`fixtures/protocol/noise-ik.json`](../fixtures/protocol/noise-ik.json)）；`65,535 B` 帧上限；`DSHF` 分片 `17-byte` header、`48 KiB`（`49,152 B`）chunk、`4 MiB`（`4,194,304 B`）上限 / `8` 并行 / `30s`；单连接发送严格串行，失败立即关闭绝不复用 nonce |
+| **控制 WSS 保活** | DataChannel 期间保持控制 WSS 在线；超过 `75s` 无控制帧或连接关闭立即销毁当前会话并按新 epoch 重连 |
+| **严格 JSON 解析** | 解码前拒绝重复 JSON key、非法 UTF-8、超深嵌套、非规范 Base64 / Base64URL；Relay counter 必须严格递增为安全整数 |
+| **附件上传与下载** | 每条消息最多 `5` 个附件，单个最大 `10 MiB`；托管路径单次追加 `128 KiB`（`131,072 B`），序列化 JSON 不额外转义 `/`，整体编码请求不超过 `256 KiB`（`262,144 B`）以适应 30s RPC 预算；直接 HTTP 单片 `512 KiB`（`524,288 B`）；下载最大 `256 MiB`（`268,435,456 B`），单块 `512 KiB` |
+| **SSE 与事件同步** | `15s` 心跳、`20s` 读空闲、`64 MiB`（`67,108,864 B`）流上限后重开；新连接收到 `host/ready` 并回读目录/当前线程/待处理请求前禁止写入；无游标文本增量以 `350 ms` 合并触发 canonical 重读，绝不直接向恢复快照追加 delta |
+| **路径证据统计** | 仅从实际成功的 `selected/nominated ICE candidate pair`（host/private -> `lan`，公网直连 -> `p2p`，含 relay 候选 -> `turn`）或确认的 `relay` 帧累计加密业务字节数；日志绝不输出 IP、SDP、candidate ID 或凭据 |
+
+---
+
+## 3. Android 凭据、网络与状态恢复设计
+
+1. **Android Keystore 加密存储**：
+   - 使用 Android Keystore（硬件强支持优先）保护本地加密偏好或数据库密钥；
+   - 凭据上下文按 `serverOrigin | accountScope | hostDeviceId` 严格隔离保存（设备 X25519 私钥/ID、Relay token、固定主机公钥 `hostIdentityKey`、本机业务 bearer）；
+   - 凭证刷新必须先原子落盘成功后才切换使用；仅在用户明确重配且服务端返回 `DEVICE_REVOKED` 时更换传输身份；自动重连绝不静默替换已固定的主机公钥。
+2. **网络切换与前后台恢复**：
+   - 注册 `ConnectivityManager.NetworkCallback` 监听前台路由变化，网络迁移时销毁旧 `HostSession` 连接周期并触发新 `epoch` 重建；
+   - 退到后台或被系统杀进程后，未确认的写入（含 `requestId`、目标 `hostDeviceId`、`threadId`、动作摘要）保存在受保护本地存储中；回到前台连接恢复后强制提示用户核对 canonical owner 状态后再解除横幅。
+
+---
+
+## 4. Phase 2 本机节点架构（`:core:local-runtime`）
+
+```mermaid
+flowchart LR
+    UI["Compose UI / Tablet WebView"]
+    Manager["LocalHostManager (lifecycle, health, disk quota)"]
+    Adapter["LocalHostRuntimeAdapter (interface)"]
+    PRoot["PRootRuntimeAdapter (jniLibs/libproot.so + ARM64 rootfs)"]
+    FGS["LocalHostForegroundService (onTimeout + child monitor)"]
+    DNS["LinkProperties DNS -> /etc/resolv.conf"]
+    Studio["opl-studio headless (127.0.0.1 + per-boot token)"]
+    Codex["@openai/codex app-server + opl-framework"]
+    DocProvider["OplWorkspaceDocumentsProvider (filesDir <-> SAF)"]
+
+    UI <-->|"Loopback /api/link + token"| Studio
+    UI --> Manager
+    Manager --> Adapter
+    Adapter --> PRoot
+    Manager --> FGS
+    Manager --> DNS
+    PRoot --> Studio
+    Studio <--> Codex
+    DocProvider <-->|"filesDir/workspaces"| Codex
+```
+
+### 核心设计要点
+
+1. **`LocalHostRuntimeAdapter` 抽象边界**：
+   - 定义 `install(manifest)`、`verify()`、`start(config)`、`stop()`、`health()`、`uninstall()` 标准接口；
+   - Phase 2 默认实现为 `PRootRuntimeAdapter`（对齐 `opl-studio` 的 `node:26-bookworm-slim` ARM64 基线）；未来 Android 15/16+ AVF（Linux Terminal 硬件虚拟化）具备发行条件时可直接实现 `AvfRuntimeAdapter` 无缝替换。
+2. **回环安全隔离**：
+   - 本机 `opl-studio` headless 必须绑定 `127.0.0.1:<ephemeral-or-guarded-port>`（严禁监听 `0.0.0.0`）；
+   - 每次拉起由客户端生成一次性 CSPRNG token 注入环境，仅允许同一 App 进程内的 `LocalHostClient` 与受控平板 WebView 携带访问，避免手机同机其他 App 越权调用本地 Codex。
+3. **DNS 与进程治理**：
+   - `LinkProperties` 监听实时将当前系统 DNS 写入 rootfs 内 `/etc/resolv.conf`，并在配置开关开启时写入 `options no-aaaa` 规避双栈 Wi-Fi `EAI_AGAIN`；
+   - `LocalHostForegroundService` 仅在本机节点处于运行或有活跃 turn 时持有前台通知，严格实现 `onTimeout()`（`Service.stopSelf()`）防止 Android 15+ 6 小时配额强杀崩溃；实时监测派生子进程水位，靠近 Android 32 子进程上限时主动限流并提醒。
+4. **POSIX 工作区与外部互通**：
+   - 工作区根目录放在 `context.filesDir/workspaces/<workspace-id>`，保证 `chmod +x`、软链接、文件锁与 `git`/`codex` 性能；
+   - 实现 `OplWorkspaceDocumentsProvider`（`android.content.action.DOCUMENTS_PROVIDER`），并配套界面级 SAF 文件/文件夹导入与交付成果导出功能。

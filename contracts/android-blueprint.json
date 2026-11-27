@@ -1,0 +1,100 @@
+{
+  "schema": "opl_link_android_blueprint.v1",
+  "authority_role": "local_implementation_blueprint_not_cross_repo_ssot",
+  "repo": "gaofeng21cn/opl-link-android",
+  "state": "bootstrap_ssot_ready",
+  "current_phase": "phase_0_pending",
+  "upstream_ssot_refs": {
+    "roadmap": "https://github.com/gaofeng21cn/one-person-lab-app/blob/main/docs/product/opl-link-android-plan.md",
+    "product_contract": "https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion.json",
+    "wire_contract": "https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-wire.json",
+    "internet_contract": "https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-internet.json",
+    "extensions_contract": "https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-extensions.json",
+    "ios_reference_repo": "https://github.com/gaofeng21cn/opl-link"
+  },
+  "protocol_pin": {
+    "wire_schema": "opl_link_studio_wire.v2",
+    "internet_schema": "opl_link_internet.v1",
+    "dsh_remote_revision": "f214c5abb39434d0e8358956bfca8d4529981fee",
+    "noise_suite": "Noise_IK_25519_ChaChaPoly_SHA256",
+    "noise_fixture_ref": "fixtures/protocol/noise-ik.json",
+    "noise_peer_ref": "fixtures/protocol/node-noise-peer.mjs",
+    "loopback_virtual_origin": "http://127.0.0.1:43177",
+    "api_prefix": "/api/link",
+    "allowed_methods": [
+      "listThreads",
+      "readThread",
+      "startTurn",
+      "steerTurn",
+      "interruptTurn",
+      "listPendingServerRequests",
+      "respondToServerRequest",
+      "readCodexModels",
+      "listThreadWorkspace",
+      "readThreadWorkspaceFile",
+      "readThreadWorkspaceGit",
+      "renameThread",
+      "setArchived"
+    ],
+    "single_codex_authority": true,
+    "dsh_agent_loop_allowed": false
+  },
+  "android_toolchain": {
+    "language": "kotlin",
+    "ui_framework": "jetpack_compose_material3_adaptive",
+    "min_sdk": 29,
+    "compile_sdk": 35,
+    "target_sdk": 35,
+    "primary_abi": "arm64-v8a",
+    "page_size_alignment_kb": 16
+  },
+  "gradle_modules": [
+    ":core:link-protocol",
+    ":core:link-transport",
+    ":core:local-runtime",
+    ":feature:companion-ui",
+    ":app"
+  ],
+  "build_flavors": {
+    "base": {
+      "phase": "phase_1",
+      "initial_channel": "github_releases_beta_apk",
+      "store_compliant_architecture": true,
+      "proot_bundled": false
+    },
+    "localHost": {
+      "phase": "phase_2",
+      "initial_channel": "github_releases_sideload_apk",
+      "proot_bundled": true,
+      "upstream_contract_prerequisite": "one-person-lab-app_android_local_host_contract"
+    }
+  },
+  "workspace_storage": {
+    "posix_root": "context.filesDir/workspaces",
+    "external_exposure": "DocumentsProvider",
+    "user_import_export": "SAF_and_system_share",
+    "raw_sdcard_codex_execution_allowed": false
+  },
+  "avd_profiles": [
+    {
+      "id": "xiaomi-flagship-phone-api35",
+      "form_factor": "phone",
+      "abi": "arm64-v8a",
+      "api_level": 35,
+      "window_classes": ["Compact"]
+    },
+    {
+      "id": "xiaomi-flagship-tablet-api35",
+      "form_factor": "tablet",
+      "abi": "arm64-v8a",
+      "api_level": 35,
+      "window_classes": ["Expanded", "Medium"]
+    }
+  ],
+  "evidence_boundary": {
+    "local_testing_mode": "arm64_avd_only",
+    "physical_devices_available_locally": false,
+    "emulator_proves_physical_device": false,
+    "real_device_feedback_channel": "github_releases_beta_issues"
+  }
+}

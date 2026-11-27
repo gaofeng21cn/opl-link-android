@@ -1,0 +1,13 @@
+{
+  "name": "opl-link-android",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Native Android companion and optional on-device Codex host for One Person Lab",
+  "scripts": {
+    "test": "node scripts/validate.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
