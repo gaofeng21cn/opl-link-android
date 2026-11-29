@@ -28,8 +28,13 @@ jobs:
         env:
           OPL_NOISE_NODE_MODULE_ROOT: ${{ runner.temp }}/opl-clatter-interop
         run: ./gradlew :core:link-protocol:test
-      - name: Compile Android base debug
+      - name: Compile Android debug flavors
         run: |
-          yes | sdkmanager --licenses >/dev/null 2>&1 || true
-          sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
-          ./gradlew :app:compileBaseDebugKotlin
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          export ANDROID_HOME="$SDK_ROOT"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -d "$SDK_ROOT/platforms/android-35" ] || [ ! -d "$SDK_ROOT/build-tools/35.0.0" ]; then
+            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platforms;android-35" "build-tools;35.0.0"
+          fi
+          ./gradlew :app:compileBaseDebugKotlin :app:compileLocalHostDebugKotlin
