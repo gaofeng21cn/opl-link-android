@@ -1,0 +1,119 @@
+package cn.onepersonlab.opl.link.protocol
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class OwnerProjectionTest {
+    @Test
+    fun sseParsesSplitUtf8CrLfAndLfMultilineEventsAndIgnoresComments() {
+        val sample = ": heartbeat\r\n\r\n" +
+            "data: {\"method\":\"item/agentMessage/delta\",\r\n" +
+            "data: \"params\":{\"threadId\":\"t1\",\"delta\":\"汉字😀\"}}\r\n\r\n" +
+            "event: owner\nid: 7\ndata:{\"method\":\"turn/completed\",\"params\":null}\n\n"
+        val parser = SseByteParser()
+        val events = sample.encodeToByteArray().flatMap { parser.feed(byteArrayOf(it)) }
+        assertEquals(2, events.size)
+        assertEquals("汉字😀", events[0].params["delta"]?.string)
+        assertTrue(events[0].cursorlessDelta)
+        assertEquals("t1", events[0].threadId)
+        assertEquals("turn/completed", events[1].method)
+        assertEquals(JsonValue.Null, events[1].params)
+    }
+
+    @Test
+    fun sseRejectsMalformedUtf8AndOversizedOrUnterminatedEvents() {
+        val invalid = SseByteParser()
+        assertThrows(WireException::class.java) { invalid.feed(byteArrayOf(0xc0.toByte(), 10)) }
+        assertThrows(IllegalStateException::class.java) { invalid.feed(byteArrayOf()) }
+        val tooLong = SseByteParser()
+        assertThrows(WireException::class.java) { tooLong.feed(ByteArray(SseByteParser.MAX_EVENT_BYTES + 1)) }
+        val eof = SseByteParser()
+        assertTrue(eof.feed("data:{\"method\":\"turn/completed\"}\n".encodeToByteArray()).isEmpty())
+        eof.finish()
+        assertThrows(IllegalStateException::class.java) { eof.feed("\n".encodeToByteArray()) }
+    }
+
+    @Test
+    fun sseEnforces64MiBRolloverAnd20SecondReadIdleWith15SecondHeartbeat() {
+        var now = 0L
+        val parser = SseByteParser { now }
+        val block = ByteArray(1024 * 1024) { index ->
+            when (index % 1024) {
+                0 -> ':'.code.toByte()
+                1023 -> 10
+                else -> ' '.code.toByte()
+            }
+        }
+        repeat(64) { assertTrue(parser.feed(block).isEmpty()) }
+        assertEquals(64 * 1024 * 1024, parser.bytesRead)
+        assertTrue(parser.rolloverRequired)
+        assertThrows(WireException::class.java) { parser.feed(byteArrayOf(10)) }
+        val idle = SseByteParser { now }
+        now += SseByteParser.HEARTBEAT_MILLIS
+        assertEquals(15_000L, now)
+        assertTrue(idle.feed(": keepalive\n\n".encodeToByteArray()).isEmpty())
+        now += 19_999
+        idle.checkReadIdle()
+        now++
+        assertThrows(WireException::class.java) { idle.checkReadIdle() }
+    }
+
+    @Test
+    fun canonicalDirectoryGroupsIdentityAndKeepsTheFreshestSnapshotForEachThread() {
+        val data = json("""
+            {"data":[
+              {"id":"alternate-record","canonicalThreadId":"owner-thread","name":"Same","cwd":"/a","canonicalProjectId":"project-x","updatedAt":1790000000},
+              {"id":"second","name":"Same","workspace":"/b","extra":{"canonical_project_id":"project-x"},"updatedAt":1790000000},
+              {"id":"owner-thread","name":"Fresh","workspace":"/c","canonicalProjectId":"project-x","updatedAt":1790000001000},
+              {"id":"explicit","is_temporary_workspace":true,"workspace":"/work"},
+              {"id":"scratch","cwd":"C:\\Users\\demo\\Documents\\Codex\\today"},
+              {"id":"managed","cwd":"/a/.opl-app-data/conversations/day/codex-temp-123"},
+              {"id":"bound","isTemporaryWorkspace":true,"cwd":"/home/me/Documents/Codex","projectId":"authority"},
+              {"id":"local","cwd":"/work"}
+            ]}
+        """.trimIndent())
+        val threads = CanonicalDirectory.decode(data)
+        assertEquals(7, threads.size)
+        assertEquals("Fresh", threads.first().title)
+        val groups = CanonicalDirectory.group(threads)
+        assertEquals(listOf("owner-thread", "second"), groups[ProjectIdentity.Canonical("project-x")]?.map(CanonicalThread::canonicalThreadId))
+        assertEquals(listOf("explicit", "scratch", "managed"), groups[ProjectIdentity.Temporary]?.map(CanonicalThread::canonicalThreadId))
+        assertEquals("临时对话", groups[ProjectIdentity.Temporary]?.first()?.projectLabel)
+        assertEquals("bound", groups[ProjectIdentity.Canonical("authority")]?.single()?.canonicalThreadId)
+        assertEquals("local", groups[ProjectIdentity.Workspace("/work")]?.single()?.canonicalThreadId)
+        val sameTitle = CanonicalDirectory.decode(json("""[{"id":"a","title":"Same"},{"id":"b","title":"Same"}]"""))
+        assertEquals(2, sameTitle.size)
+    }
+
+    @Test
+    fun cursorlessDeltasCoalesceIntoRereadsAndCannotMutateRecoveredSnapshots() {
+        var now = 0L
+        val session = SessionProjection(clockMillis = { now })
+        val snapshot = json("""{"thread":{"id":"thread-a","turns":[{"text":"owner text"}],"updatedAt":1}}""")
+        assertTrue(session.replaceThread(snapshot, session.epoch))
+        val delta = OwnerEvent("item/agentMessage/delta", json("""{"threadId":"thread-a","delta":" owner text"}"""))
+        session.observe(OwnerEvent("item/agentMessage/delta", json("""{"threadId":"thread-b","delta":"different thread"}""")))
+        now = 350
+        assertNull(session.takeThreadReread())
+
+        session.observe(delta)
+        now = 699
+        session.observe(delta)
+        assertNull(session.takeThreadReread())
+        now = 700
+        assertEquals("thread-a", session.takeThreadReread())
+        assertNull(session.takeThreadReread())
+        assertEquals(snapshot["thread"], session.selected?.snapshot)
+        session.observe(delta)
+        assertTrue(session.replaceThread(snapshot, session.epoch))
+        now = 1050
+        assertEquals("thread-a", session.takeThreadReread())
+        assertEquals(snapshot["thread"], session.selected?.snapshot)
+
+        val recovered = SessionProjection(session) { now }
+        assertFalse(recovered.replaceThread(json("""{"id":"stale"}"""), session.epoch))
+        assertFalse(recovered.replaceDirectory(json("[]"), session.epoch))
+        assertEquals("thread-a", recovered.selected?.canonicalThreadId)
+        assertNull(recovered.takeThreadReread())
+    }
+}

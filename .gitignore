@@ -22,3 +22,5 @@ tmp/
 .env
 .env.*
 .DS_Store
+
+.kotlin/

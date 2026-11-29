@@ -1,0 +1,139 @@
+package cn.onepersonlab.opl.link.protocol
+
+import java.math.BigDecimal
+import java.util.UUID
+
+sealed interface ProjectIdentity {
+    data class Canonical(val id: String) : ProjectIdentity
+    data class Workspace(val path: String) : ProjectIdentity
+    data object Temporary : ProjectIdentity
+}
+
+data class CanonicalThread(
+    val canonicalThreadId: String,
+    val title: String,
+    val project: ProjectIdentity,
+    val projectLabel: String,
+    val updatedAtMillis: BigDecimal,
+    val snapshot: JsonValue,
+) {
+    companion object {
+        private val scratch = listOf(
+            "^/Users/[^/]+/Documents/Codex(?:/|$)",
+            "^/home/[^/]+/Documents/Codex(?:/|$)",
+            "^[a-z]:/Users/[^/]+/Documents/Codex(?:/|$)",
+            "^/mnt/[a-z]/Users/[^/]+/Documents/Codex(?:/|$)",
+            "/(?:Library/Application Support/One Person Lab/opl-data|\\.opl-app-data)/conversations(?:/[^/]+)*/codex-temp-[^/]+$",
+        ).map { Regex(it, RegexOption.IGNORE_CASE) }
+        private val manySlashes = Regex("/{2,}")
+        private val millisThreshold = BigDecimal("10000000000")
+
+        fun decode(value: JsonValue): CanonicalThread {
+            val id = sequenceOf("canonicalThreadId", "canonical_thread_id", "id", "threadId")
+                .mapNotNull { value[it]?.string }.firstOrNull { it.isNotBlank() }
+                ?: throw WireException("Missing canonical thread ID")
+            val title = sequenceOf("name", "title", "summary", "preview")
+                .mapNotNull { value[it]?.string }.firstOrNull()?.ifEmpty { "新对话" } ?: "新对话"
+            val workspace = (value["workspace"]?.string ?: value["cwd"]?.string).orEmpty().trim()
+            val extra = value["extra"]
+            val projectId = sequenceOf(
+                value["canonicalProjectId"], value["canonical_project_id"],
+                extra?.get("canonicalProjectId"), extra?.get("canonical_project_id"), value["projectId"],
+            ).mapNotNull { it?.string?.trim() }.firstOrNull { it.isNotEmpty() }
+            val temporary = sequenceOf(
+                value["isTemporaryWorkspace"], value["is_temporary_workspace"],
+                extra?.get("isTemporaryWorkspace"), extra?.get("is_temporary_workspace"),
+            ).any { it?.boolean == true }
+            val normalizedScratchPath = workspace.replace('\\', '/').replace(manySlashes, "/")
+            val project = when {
+                projectId != null -> ProjectIdentity.Canonical(projectId)
+                temporary || workspace.isEmpty() || scratch.any { it.containsMatchIn(normalizedScratchPath) } -> ProjectIdentity.Temporary
+                else -> ProjectIdentity.Workspace(workspace)
+            }
+            val label = if (project == ProjectIdentity.Temporary) "临时对话"
+            else value["projectLabel"]?.string ?: value["projectName"]?.string ?:
+                (projectId ?: workspace).trimEnd('/', '\\').replace('\\', '/').substringAfterLast('/')
+            val timestamp = (value["updatedAt"] as? JsonValue.Number)?.value ?: BigDecimal.ZERO
+            val millis = if (timestamp > millisThreshold) timestamp else timestamp.movePointRight(3)
+            return CanonicalThread(id, title, project, label, millis, value)
+        }
+    }
+}
+
+object CanonicalDirectory {
+    fun decode(value: JsonValue): List<CanonicalThread> {
+        val rows = (value as? JsonValue.Array)?.values ?: (value["data"] as? JsonValue.Array)?.values.orEmpty()
+        val unique = linkedMapOf<String, CanonicalThread>()
+        for (row in rows) {
+            val thread = try {
+                CanonicalThread.decode(row)
+            } catch (_: WireException) {
+                continue
+            }
+            val previous = unique[thread.canonicalThreadId]
+            if (previous == null || thread.updatedAtMillis > previous.updatedAtMillis) {
+                unique[thread.canonicalThreadId] = thread
+            }
+        }
+        return unique.values.toList()
+    }
+
+    fun group(threads: List<CanonicalThread>): Map<ProjectIdentity, List<CanonicalThread>> =
+        threads.groupBy(CanonicalThread::project)
+}
+
+/** New epochs keep reading state and invalidate delayed responses from the old connection. */
+class SessionProjection(
+    previous: SessionProjection? = null,
+    private val clockMillis: () -> Long = ::monotonicMillis,
+) {
+    val epoch: UUID = UUID.randomUUID()
+    var conversations: List<CanonicalThread> = previous?.conversations.orEmpty()
+        private set
+    var selected: CanonicalThread? = previous?.selected
+        private set
+
+    private var refreshDue: Long? = null
+
+    fun replaceDirectory(value: JsonValue, responseEpoch: UUID): Boolean {
+        if (responseEpoch != epoch) return false
+        conversations = CanonicalDirectory.decode(value)
+        return true
+    }
+
+    fun replaceThread(value: JsonValue, responseEpoch: UUID): Boolean {
+        if (responseEpoch != epoch) return false
+        val thread = CanonicalThread.decode(value["thread"] ?: value)
+        if (selected?.canonicalThreadId != thread.canonicalThreadId) refreshDue = null
+        selected = thread
+        conversations = conversations.map {
+            if (it.canonicalThreadId == thread.canonicalThreadId && it.updatedAtMillis <= thread.updatedAtMillis) thread
+            else it
+        }
+        return true
+    }
+
+    /**
+     * Owner SSE has no snapshot cursor. Text and lifecycle events schedule a read
+     * of the selected thread without merging event text into the snapshot.
+     */
+    fun observe(event: OwnerEvent) {
+        val thread = selected ?: return
+        if (event.threadId != null && event.threadId != thread.canonicalThreadId) return
+        if (event.cursorlessDelta || event.method.startsWith("item/") || event.method.startsWith("turn/")) {
+            if (refreshDue == null) refreshDue = clockMillis() + DELTA_COALESCE_MILLIS
+        }
+    }
+
+    /** The caller sends readThread for this ID. Deltas arriving during that read schedule another. */
+    fun takeThreadReread(): String? {
+        val due = refreshDue ?: return null
+        if (clockMillis() < due) return null
+        refreshDue = null
+        return selected?.canonicalThreadId
+    }
+
+    companion object {
+        const val DELTA_COALESCE_MILLIS = 350L
+    }
+}

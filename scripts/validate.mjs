@@ -53,6 +53,15 @@ const requiredFiles = [
   'assets/branding/opl-link-logo.png',
   '.github/workflows/repository-checks.yml',
   '.github/ISSUE_TEMPLATE/beta-device-report.md',
+  'settings.gradle.kts',
+  'build.gradle.kts',
+  'gradle.properties',
+  'gradle/libs.versions.toml',
+  'gradle/verification-metadata.xml',
+  'gradle/wrapper/gradle-wrapper.jar',
+  'gradle/wrapper/gradle-wrapper.properties',
+  'gradlew',
+  'gradlew.bat',
 ];
 
 for (const relPath of requiredFiles) {
@@ -70,6 +79,22 @@ assert.equal(blueprint.protocol_pin?.single_codex_authority, true);
 assert.equal(blueprint.protocol_pin?.dsh_agent_loop_allowed, false);
 assert.equal(blueprint.protocol_pin?.allowed_methods?.length, 13);
 assert.equal(blueprint.workspace_storage?.raw_sdcard_codex_execution_allowed, false);
+
+const protocolSource = path.join(root, 'core/link-protocol/src');
+const protocolFiles = (await walk(protocolSource)).filter(file => /\.(kt|java)$/.test(file));
+assert.ok(protocolFiles.length > 0, 'JVM protocol sources must exist');
+for (const file of protocolFiles) {
+  const content = await readFile(file, 'utf8');
+  assert.doesNotMatch(content, /^\s*import\s+android\./m, `${file} must stay Android-free`);
+}
+
+const appBuild = await readFile(path.join(root, 'app/build.gradle.kts'), 'utf8');
+const localRuntimeBinding = /^\s*"localHostImplementation"\(project\(":core:local-runtime"\)\)\s*$/m;
+assert.match(appBuild, localRuntimeBinding);
+assert.doesNotMatch(appBuild.replace(localRuntimeBinding, ''), /:core:local-runtime/);
+for (const file of files.filter(file => file.endsWith('build.gradle.kts') && file !== path.join(root, 'app/build.gradle.kts'))) {
+  assert.doesNotMatch(await readFile(file, 'utf8'), /:core:local-runtime/);
+}
 
 const noiseFixture = JSON.parse(await readFile(path.join(root, 'fixtures/protocol/noise-ik.json'), 'utf8'));
 assert.equal(noiseFixture.suite, 'Noise_IK_25519_ChaChaPoly_SHA256');

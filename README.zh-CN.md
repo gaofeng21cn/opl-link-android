@@ -12,7 +12,7 @@
 <p align="center">延续电脑端实时任务 · 审阅变更并回复审批 · 发送附件与分享成果 · 未来可选本机节点与平板工作台</p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/status-%E6%97%A9%E6%9C%9F%E7%A0%94%E5%8F%91%20%C2%B7%20%E8%93%9D%E5%9B%BE%E5%B0%B1%E7%BB%AA-946013.svg" alt="早期研发 · 蓝图就绪" />
+  <img src="https://img.shields.io/badge/status-%E6%97%A9%E6%9C%9F%E7%A0%94%E5%8F%91%20%C2%B7%20WP--1.1-946013.svg" alt="早期研发 · WP-1.1" />
   <img src="https://img.shields.io/badge/Android-10%2B%20(API%2029%2B)-4c65ad.svg" alt="Android 10+ (API 29+)" />
   <img src="https://img.shields.io/badge/form%20factors-%E6%89%8B%E6%9C%BA%20%C2%B7%20%E6%8A%98%E5%8F%A0%E5%B1%8F%20%C2%B7%20%E5%B9%B3%E6%9D%BF-black.svg" alt="手机、折叠屏与平板" />
   <a href="https://github.com/gaofeng21cn/one-person-lab-app"><img src="https://img.shields.io/badge/companion-OPL%20App-0969da.svg" alt="OPL App 伴侣" /></a>
@@ -27,8 +27,8 @@
 </p>
 
 > [!NOTE]
-> **早期研发 · 蓝图就绪 — 尚无公开 APK 安装包。**
-> 本仓库目前包含已锁定的产品规划、工程架构蓝图与协议夹具，尚未合入可编译的 Android 源码或发布 APK；待近期 OPL 主体重构收尾后将优先启动 Phase 0 PoC 验证。如果你正在寻找 iPhone / iPad 客户端，请前往 [`opl-link`](https://github.com/gaofeng21cn/opl-link)（TestFlight 外部测试 / Xcode 源码构建）。
+> **早期研发 · WP-1.1 源码已验证。**
+> 五个 Gradle 模块已可编译，纯 JVM 协议核心通过 Noise IK 固定向量及 Node 实时互通验证。Android 应用当前为占位壳，尚无公开 APK。如果你正在寻找 iPhone / iPad 客户端，请前往 [`opl-link`](https://github.com/gaofeng21cn/opl-link)（TestFlight 外部测试 / Xcode 源码构建）。
 
 OPL Link Android 是 [One Person Lab App](https://github.com/gaofeng21cn/one-person-lab-app) 面向 Android 手机、折叠屏与平板的原生客户端。Phase 1 以**远程伴侣**为核心：登录与电脑相同的 OPL Gateway 账号，即可在离开桌面后继续既有的电脑端 Codex 对话、浏览工作区文件、处理操作审批与提问，并随时插话或中断运行，同时电脑始终保留全部历史记录、模型凭据与执行权威。Phase 2 将进一步带来可选的**本机独立节点**与**平板便携工作台**，在离线或移动场景下也能独立运转。
 
@@ -99,7 +99,7 @@ OPL Link Android 是 [One Person Lab App](https://github.com/gaofeng21cn/one-per
 
 | 阶段 / 平台 | 当前状态 | 说明 |
 | --- | --- | --- |
-| **当前仓库 (`main`)** | `早期研发 · 蓝图就绪` | **尚无公开 APK** — 目前仅包含已锁定的架构蓝图、规范文档与协议夹具；将在 OPL 主体大重构后启动 Phase 0 PoC |
+| **当前仓库** | WP-1.1 源码已验证 | 已有五个 Gradle 模块和纯 JVM 协议核心，尚无公开 APK。 |
 | **Phase 1 — 远程伴侣（`base` APK）** | 规划中 | 纯远程伴侣首发版本，计划通过 **GitHub Releases APK 灰度**分发（遵循商店合规架构） |
 | **Phase 2 — 本机节点与平板工作台（`localHost` APK）** | 规划中 | 计划通过 **GitHub Releases 侧载 APK** 分发，按需启用本机 ARM64 运行时与平板 WebUI（前置门禁为 Phase 0 PoC 与上游合同） |
 | **iPhone & iPad (`opl-link`)** | 外部测试 / 源码构建 | 由独立仓库 [`gaofeng21cn/opl-link`](https://github.com/gaofeng21cn/opl-link) 维护与分发 |
@@ -115,7 +115,7 @@ OPL Link Android 是 [One Person Lab App](https://github.com/gaofeng21cn/one-per
 
 ### 当前仓库状态
 
-`bootstrap_ssot_ready`（[`contracts/android-blueprint.json`](contracts/android-blueprint.json) 中标记为 `phase_0_pending`）：本仓已锁定产品规划、跨仓 SSOT 引用、本地工程蓝图、交接规则与跨语言协议夹具，尚未提交 Gradle/Kotlin Android 源码产物；待近期 OPL 大重构收尾后直接依据 [Phase 0 PoC 手册](docs/phase-0-poc-plan.md) 启动验证。
+Android 工程蓝图已记录 WP-1.1 源码与构建验证结果。`localHost` 变体接入了占位模块。Phase 0 PoC 和模拟器验收待执行。 [Android 工程蓝图](contracts/android-blueprint.json) · [Phase 0 PoC 手册](docs/phase-0-poc-plan.md)
 
 ### 已拍板工程基线
 
@@ -129,6 +129,9 @@ OPL Link Android 是 [One Person Lab App](https://github.com/gaofeng21cn/one-per
 
 ```sh
 npm test
+# 运行 Gradle 前，将 JAVA_HOME 设为 JDK 21，将 ANDROID_HOME 设为 Android SDK。
+./gradlew :core:link-protocol:test
+./gradlew :app:compileBaseDebugKotlin :app:compileLocalHostDebugKotlin
 ```
 
 `npm test` 运行 [`scripts/validate.mjs`](scripts/validate.mjs)，校验本仓所有 JSON 格式、全部 Markdown 文件的本地相对路径链接、必需蓝图与品牌资产存在性、[`contracts/android-blueprint.json`](contracts/android-blueprint.json) 核心不变量，以及跨语言 Noise 夹具（[`fixtures/protocol/noise-ik.json`](fixtures/protocol/noise-ik.json)、[`fixtures/protocol/node-noise-peer.mjs`](fixtures/protocol/node-noise-peer.mjs)）。
