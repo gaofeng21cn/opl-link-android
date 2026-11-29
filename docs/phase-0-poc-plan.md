@@ -15,8 +15,8 @@
 | **基础层** | Debian Bookworm slim (`linux/arm64`) + `ca-certificates` + `git` + `curl` | 体积最小且完全对齐 `opl-studio/Dockerfile` ABI |
 | **Node 运行时** | Node.js 26 (`linux-arm64`) | 驱动 `opl-studio` headless 与 `opl` CLI |
 | **Codex 执行器** | `@openai/codex`（精确锁定版本，`aarch64-unknown-linux-musl`） | 必须与当前 `one-person-lab-app` 冻结清单一致 |
-| **Studio 核心** | `opl-studio` 剥离桌面重包：`src/host/`、`scripts/headless/`、`packages/`、`plugins/core/{opl-codex-native,opl-dsh-tool-mcp,opl-framework-bridge,opl-host-core,opl-web-routes,opl-studio-client}`、`dist/webui` | **剔除**：`electron`、`@deepseek-ai/dsh-cua-*`、`@deepseek-ai/libreoffice-kit`、`@roamhq/wrtc`、`sherpa-onnx`、`@playwright/mcp`、大型媒体素材与常驻 Temporal worker |
-| **Framework** | `opl-framework` 核心 CLI（`--omit=dev`） | 仅验证 `opl app state --profile fast --json` 与核心动作，不拉取 Chromium / Python 全家桶 |
+| **Studio 核心** | `opl-studio` 剥离桌面重包：`src/host/`、`scripts/headless/`、`packages/`、`plugins/core/{opl-codex-native,opl-dsh-tool-mcp,opl-framework-bridge,opl-host-core,opl-web-routes,opl-studio-client}`、`dist/webui` | v2 已移除 Temporal 与 Playwright；继续**剔除**：`electron`、`@deepseek-ai/dsh-cua-*`、`@deepseek-ai/libreoffice-kit`、`@roamhq/wrtc`、`sherpa-onnx` 与大型媒体素材 |
+| **Framework** | `opl-framework` v2（`>= 0.3.29`，仅 6 个纯 JS 生产依赖，无原生 `.node` 插件） | 提供 `opl` CLI 与本机 `opld` daemon，不拉取 Chromium / Python 全家桶 |
 
 ---
 
@@ -38,7 +38,7 @@
 | --- | --- | --- |
 | **Probe-1**<br>Studio Headless 启动 | 在 PRoot 内执行 `node scripts/headless/run.mjs`（绑定 `127.0.0.1` 随机端口），请求 `/healthz` 与 `/api/link/bootstrap` | 记录冷启动耗时（进程拉起到 `/healthz` 返回 `200 OK`）与首次解包后磁盘总占用 |
 | **Probe-2**<br>Codex 10 轮实跑 | 通过 `opl-codex-native` 拉起 `codex app-server`（`:danger-full-access`），在 `filesDir/workspaces/poc` 执行 **10 轮连续真实对话**（包含 HTTPS 访问大模型 API、`git status`、写入并读取工作区文件） | 检查是否有 `EAI_AGAIN`、TLS 证书错误、`seccomp` 死循环、`getcwd()` 失败或编码乱码 |
-| **Probe-3**<br>Framework CLI 延迟 | 在 PRoot 内执行 `opl app state --profile fast --json` | 记录退出码、完整 JSON 有效性及单次执行耗时 |
+| **Probe-3**<br>Framework v2 `opld` 连通与延迟 | 验证 `opl-framework-bridge` 在 PRoot 内自动拉起 `opld`、生成 `opld.session.json` 并通过本地 socket 调用 `app.state.get`（`profile: "fast"`）；检查 `filesDir/rootfs/...` 下 Unix domain socket 路径是否超 Linux 108 字节 `sun_path` 上限（必要时映射至短 `/tmp` 或显式 `OPL_STATE_DIR`） | 记录退出码、完整 JSON 有效性、socket 路径长度及单次延迟 |
 | **Probe-4**<br>后台 15 分钟保活与水位 | 保持本机节点挂起并将 AVD 切至后台 + `adb shell dumpsys deviceidle force-idle` 模拟 Doze 15 分钟，恢复前台并再次执行 1 轮对话 | 记录 `adb shell dumpsys meminfo <pkg>` RSS 内存、`ps` 峰值子进程数（对比 Android 32 上限）与恢复耗时 |
 
 ---
@@ -72,7 +72,7 @@ Phase 0 结束后在本地临时目录（勿提交敏感 Token）保存如下结
   "probe_results": {
     "studio_healthz": "pass",
     "codex_10_turn_io_https": "pass",
-    "opl_app_state_fast": "pass",
+    "opld_app_state_fast": "pass",
     "doze_15m_recovery": "pass"
   },
   "verdict": "go"
