@@ -2,8 +2,8 @@
   "schema": "opl_link_android_blueprint.v1",
   "authority_role": "local_implementation_blueprint_not_cross_repo_ssot",
   "repo": "gaofeng21cn/opl-link-android",
-  "state": "bootstrap_ssot_ready",
-  "current_phase": "phase_0_pending",
+  "state": "wp_1_1_source_verified",
+  "current_phase": "phase_1_wp_1_1_source_verified",
   "upstream_ssot_refs": {
     "roadmap": "https://github.com/gaofeng21cn/one-person-lab-app/blob/main/docs/product/opl-link-android-plan.md",
     "product_contract": "https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion.json",
@@ -65,9 +65,14 @@
     "localHost": {
       "phase": "phase_2",
       "initial_channel": "github_releases_sideload_apk",
-      "proot_bundled": true,
+      "proot_bundled": false,
+      "proot_planned": true,
+      "runtime_implementation": "placeholder",
       "upstream_contract_prerequisite": "one-person-lab-app_android_local_host_contract"
     }
+  },
+  "wp_1_1_implementation": {
+    "qualification": "source_and_local_build"
   },
   "workspace_storage": {
     "posix_root": "context.filesDir/workspaces",

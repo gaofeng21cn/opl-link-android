@@ -12,7 +12,7 @@
 <p align="center">Continue live desktop runs · Review diffs &amp; approvals · Attach files &amp; share outputs · Future optional on-device node</p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/status-Early%20Development%20%C2%B7%20Blueprint%20Ready-946013.svg" alt="Early Development · Blueprint Ready" />
+  <img src="https://img.shields.io/badge/status-Early%20Development%20%C2%B7%20WP--1.1-946013.svg" alt="Early Development · WP-1.1" />
   <img src="https://img.shields.io/badge/Android-10%2B%20(API%2029%2B)-4c65ad.svg" alt="Android 10+ (API 29+)" />
   <img src="https://img.shields.io/badge/form%20factors-Phone%20%C2%B7%20Foldable%20%C2%B7%20Tablet-black.svg" alt="Phone, Foldable, and Tablet" />
   <a href="https://github.com/gaofeng21cn/one-person-lab-app"><img src="https://img.shields.io/badge/companion-OPL%20App-0969da.svg" alt="Companion for OPL App" /></a>
@@ -27,8 +27,8 @@
 </p>
 
 > [!NOTE]
-> **Early Development · Blueprint Ready — No public APK yet.**
-> This repository currently holds the locked product specifications, architecture blueprint, and protocol fixtures. There is no buildable Android source code or downloadable APK yet; implementation begins with the Phase 0 PoC after the ongoing OPL refactor concludes. Looking for iPhone or iPad today? See [`opl-link`](https://github.com/gaofeng21cn/opl-link) (TestFlight external beta / Xcode source build).
+> **Early development · WP-1.1 source verified.**
+> The five Gradle modules compile and the JVM protocol core passes the Noise IK vectors and live Node interop. The Android app is a placeholder shell and has no public APK. Looking for iPhone or iPad today? See [`opl-link`](https://github.com/gaofeng21cn/opl-link) (TestFlight external beta / Xcode source build).
 
 OPL Link Android is designed to bring your [One Person Lab App](https://github.com/gaofeng21cn/one-person-lab-app) desktop workflows to Android phones, foldables, and tablets. In Phase 1, sign in with your OPL Gateway account to continue active Codex conversations, inspect workspace files, answer approvals and structured questions, and steer or stop desktop runs on the go — while your computer keeps all files, credentials, and execution authority. In Phase 2, an optional on-device node and tablet Studio workbench will let you work offline directly on Android when needed.
 
@@ -99,7 +99,7 @@ The planned companion experience connects in three steps:
 
 | Track / Platform | Status | Notes |
 | --- | --- | --- |
-| **Repository (`main`)** | `Early Development · Blueprint Ready` | **No public APK yet** — locked blueprint, product/architecture specs, and protocol fixtures only; Phase 0 PoC starts after ongoing OPL refactor |
+| **Repository** | WP-1.1 source verified | Five Gradle modules and the JVM protocol core. Public APK pending. |
 | **Phase 1 — Remote Companion (`base` APK)** | Planned | Store-compliant pure remote companion delivered first via **GitHub Releases Beta APK** |
 | **Phase 2 — On-Device & Tablet Workbench (`localHost` APK)** | Planned | Sideload APK via **GitHub Releases** adding optional local ARM64 runtime + tablet WebView (gated on Phase 0 PoC & upstream contract) |
 | **iPhone & iPad (`opl-link`)** | External Beta / Source Build | Tracked and distributed separately in [`gaofeng21cn/opl-link`](https://github.com/gaofeng21cn/opl-link) |
@@ -115,7 +115,7 @@ The planned companion experience connects in three steps:
 
 ### Current Repository State
 
-`bootstrap_ssot_ready` (`phase_0_pending` in [`contracts/android-blueprint.json`](contracts/android-blueprint.json)): cross-repo SSOT references, local engineering blueprint, protocol fixtures, and delivery gates are locked, with no Gradle/Kotlin Android source files committed yet. Once the current OPL refactor finishes, implementation begins directly from the [Phase 0 PoC Plan](docs/phase-0-poc-plan.md).
+The Android blueprint records WP-1.1 source and build verification. The local-host flavor contains a placeholder module. The Phase 0 PoC and emulator qualification are pending. [Android blueprint](contracts/android-blueprint.json) · [Phase 0 PoC plan](docs/phase-0-poc-plan.md)
 
 ### Locked Engineering Baseline
 
@@ -129,6 +129,9 @@ The planned companion experience connects in three steps:
 
 ```sh
 npm test
+# Set JAVA_HOME to JDK 21 and ANDROID_HOME to the Android SDK first.
+./gradlew :core:link-protocol:test
+./gradlew :app:compileBaseDebugKotlin :app:compileLocalHostDebugKotlin
 ```
 
 `npm test` runs [`scripts/validate.mjs`](scripts/validate.mjs) to verify all JSON files, every local relative Markdown link across the repository, required blueprint/fixture/branding files, [`contracts/android-blueprint.json`](contracts/android-blueprint.json) invariants, and Noise test vectors ([`fixtures/protocol/noise-ik.json`](fixtures/protocol/noise-ik.json), [`fixtures/protocol/node-noise-peer.mjs`](fixtures/protocol/node-noise-peer.mjs)).

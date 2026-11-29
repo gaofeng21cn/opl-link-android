@@ -10,14 +10,30 @@ This document records the pinned upstream protocol/design references and third-p
 2. **Cross-Language Noise Interop Test Peer (`@lukeburns/clatterjs`)**
    - Package: `@lukeburns/clatterjs@1.0.0` (MIT)
    - Scope: Test-only Node peer in `fixtures/protocol/node-noise-peer.mjs`, executed exclusively during protocol verification when `OPL_NOISE_NODE_MODULE_ROOT` is configured. Never bundled in any Android APK.
+   - License: [ClatterJS MIT](licenses/ClatterJS-MIT.txt)
 3. **Design & Interaction References (Zero Source Copied)**
    - **DSH Go** (`https://github.com/ccch1mneyyy/dsh-Go`): Visual hierarchy, neutral palette, mobile workflow, and on-device PRoot engineering lessons studied for design reference only. No source code, trademarks, or restricted media assets are copied.
    - **Fish Pocket** (`https://github.com/imsai-sh/fish-pocket`) and **Agents Anywhere** (`https://github.com/anywhere-labs/Agents-Anywhere`): Conversation-first reading and multi-device context design references only.
 
 ## Android Dependency Admission Policy
 
-`opl-link-android` is currently in `bootstrap_ssot_ready` stage with no Gradle dependencies added yet. Before shipping any third-party library or prebuilt native binary in Phase 1 or Phase 2 (for example: WebRTC Android AAR, Noise_IK crypto library, Markdown Compose renderer, ML Kit / ZXing QR scanner, or `libproot.so` + ARM64 rootfs components), the introducing PR MUST record:
+Before shipping any third-party library or prebuilt native binary in Phase 1 or Phase 2 (for example: WebRTC Android AAR, Noise_IK crypto library, Markdown Compose renderer, ML Kit / ZXing QR scanner, or `libproot.so` + ARM64 rootfs components), the introducing PR MUST record:
 
 1. Exact Maven/Git revision or release tag and SHA-256 checksum;
 2. License identifier and full license text stored under `licenses/` (compatible with `16KB` ELF alignment for all `.so` payloads);
 3. Verification that no hidden DSH agent loop, model credentials store, or unpinned remote binary downloader is introduced.
+
+## WP-1.1 Gradle Dependencies
+
+The [version catalog](gradle/libs.versions.toml) pins direct dependencies and plugins. The [verification metadata](gradle/verification-metadata.xml) records SHA-256 for their resolved artifacts and transitive dependencies. The [Wrapper properties](gradle/wrapper/gradle-wrapper.properties) pin the Gradle 8.14.6 distribution and its SHA-256.
+
+| Component | Version | Scope and license |
+| --- | --- | --- |
+| Bouncy Castle `bcprov-jdk18on` | 1.87 | Pure-JVM X25519 and ChaCha20-Poly1305 primitives. The JAR contains zero native libraries. [MIT](licenses/BouncyCastle-MIT.txt) |
+| Kotlin standard library, Gradle plugins and Compose compiler | 2.1.21 | JVM language runtime and build tooling. [Apache 2.0](licenses/Apache-2.0.txt) |
+| AndroidX Activity Compose, Material 3 and Material 3 Adaptive | 1.10.1, 1.3.2 and 1.1.0 | Android shell and UI. AndroidX Graphics Path 1.0.1 supplies the ARM64 library. Both debug APKs pass ELF and ZIP 16 KiB alignment checks. [Apache 2.0](licenses/Apache-2.0.txt) |
+| Kotlinx Coroutines | 1.7.3 | Transitive Android runtime dependency. [Apache 2.0](licenses/Apache-2.0.txt) |
+| Android Gradle Plugin | 8.10.1 | Android build tooling. [Apache 2.0](licenses/Apache-2.0.txt) |
+| JUnit and Hamcrest Core | 4.13.2 and 1.3 | JVM tests only. [EPL 1.0](licenses/JUnit-EPL-1.0.txt) and [BSD 3-Clause](licenses/Hamcrest-BSD-3-Clause.txt) |
+
+The dependency graph supports cryptography, Android UI and build verification. The local runtime module is an empty Android library wired into the `localHost` flavor.

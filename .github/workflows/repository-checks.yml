@@ -17,3 +17,18 @@ jobs:
         with:
           node-version: 22
       - run: npm test
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install pinned Noise test peer
+        run: npm install --prefix "$RUNNER_TEMP/opl-clatter-interop" --save-exact @lukeburns/clatterjs@1.0.0
+      - name: Test JVM protocol and live Noise interop
+        env:
+          OPL_NOISE_NODE_MODULE_ROOT: ${{ runner.temp }}/opl-clatter-interop
+        run: ./gradlew :core:link-protocol:test
+      - name: Compile Android base debug
+        run: |
+          sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
+          ./gradlew :app:compileBaseDebugKotlin
