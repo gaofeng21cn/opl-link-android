@@ -33,11 +33,11 @@ The [version catalog](gradle/libs.versions.toml) pins direct dependencies and pl
 
 | Component | Version | Scope and license |
 | --- | --- | --- |
-| Bouncy Castle `bcprov-jdk18on` | 1.87 | Pure-JVM X25519 and ChaCha20-Poly1305 primitives. The JAR contains zero native libraries. [MIT](licenses/BouncyCastle-MIT.txt) |
+| Bouncy Castle `bcprov-jdk18on` | 1.87 | Pure-JVM X25519, Ed25519, and ChaCha20-Poly1305 primitives. The JAR contains zero native libraries. [MIT](licenses/BouncyCastle-MIT.txt) |
 | Kotlin standard library, Gradle plugins and Compose compiler | 2.1.21 | JVM language runtime and build tooling. [Apache 2.0](licenses/Apache-2.0.txt) |
 | AndroidX Activity Compose, Material 3 and Material 3 Adaptive | 1.10.1, 1.3.2 and 1.1.0 | Android shell and UI. AndroidX Graphics Path 1.0.1 supplies the ARM64 library. Both debug APKs pass ELF and ZIP 16 KiB alignment checks. [Apache 2.0](licenses/Apache-2.0.txt) |
 | Kotlinx Coroutines | 1.7.3 | Transitive Android runtime dependency. [Apache 2.0](licenses/Apache-2.0.txt) |
 | Android Gradle Plugin | 8.10.1 | Android build tooling. [Apache 2.0](licenses/Apache-2.0.txt) |
 | JUnit and Hamcrest Core | 4.13.2 and 1.3 | JVM tests only. [EPL 1.0](licenses/JUnit-EPL-1.0.txt) and [BSD 3-Clause](licenses/Hamcrest-BSD-3-Clause.txt) |
 
-The dependency graph supports cryptography, Android UI and build verification. The local runtime module is an empty Android library wired into the `localHost` flavor.
+The dependency graph supports cryptography, Android UI and build verification. The `:core:local-runtime` Android library is wired only into the `localHost` flavor and contains the private-workspace bridge plus the signed runtime artifact verifier. Runtime download, installation, and launch are not yet integrated.

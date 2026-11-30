@@ -11,7 +11,10 @@ android {
 
     defaultConfig {
         minSdk = 29
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
+
+    sourceSets["androidTest"].assets.srcDir("src/test/resources")
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
@@ -25,4 +28,9 @@ kotlin {
 
 dependencies {
     implementation(project(":core:link-protocol"))
+    implementation(libs.bcprov)
+    testImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.test.core)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.runner)
 }

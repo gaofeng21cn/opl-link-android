@@ -99,13 +99,13 @@ OPL Link Android 将 Codex、Antigravity 与 OPL DSH 会话带到手机、折叠
 
 ## 下载与研发进度
 
-当前交付主线是远程伴侣，同时支持独立 OPL Link Host 和 OPL App 内置 Host。实现已合入 `main`；线上账号发现、OPL App 内置 Host、TURN/P2P、恢复行为及部分手机/平板状态连续性仍待验收。本机节点是独立资格轨道，上游合同已具备。Studio 0.1.19 ARM64 运行时、manifest 和固定公钥 SSHSIG 已在本机生成并验签，Android 端尚未接入该产物。当前 PoC 已在 PRoot 客体内启动 Node.js v26.13.1 并通过 HTTPS 探针，Studio/Codex 实际运行和 Doze 资格仍未完成。
+当前交付主线是远程伴侣，同时支持独立 OPL Link Host 和 OPL App 内置 Host。实现已合入 `main`；线上账号发现、OPL App 内置 Host、TURN/P2P、恢复行为及部分手机/平板状态连续性仍待验收。本机节点是独立资格轨道，上游合同已具备。Studio 0.1.19 ARM64 运行时、manifest 和固定公钥 SSHSIG 已在本机生成并验签。Android 已加入固定公钥 manifest/归档验证器；模块 JVM 测试对真实签名归档完成全量验证，API 35 AVD instrumentation 验证了 Android 上的签名接收与篡改拒绝。应用尚未下载或导入该产物并安装、启动 Studio。当前 PoC 已在 PRoot 客体内启动 Node.js v26.13.1 并通过 HTTPS 探针，Studio/Codex 实际运行和 Doze 资格仍未完成。
 
 | 阶段 / 平台 | 当前状态 | 说明 |
 | --- | --- | --- |
 | **当前仓库** | 远程伴侣候选已合入 `main` | 多 Harness 实现、签名 APK 候选和模拟器检查已完成。尚未公开发布 APK。 |
 | **远程伴侣（`base` APK）** | 实现已合入，验收继续进行 | 隔离 Host/Relay、手机/平板 AVD 和签名 APK 检查已通过；线上账号发现与生产 Host/网络恢复仍待验收。 |
-| **本机 Codex 与平板 Studio（`localHost` APK）** | 独立资格门禁 | 上游合同及已验签的 Studio 0.1.19 ARM64 产物已具备；Android 端产物验证/接入、完整 Phase 0 Go、Codex 实际运行和 Doze 检查仍待完成。 |
+| **本机 Codex 与平板 Studio（`localHost` APK）** | 独立资格门禁 | 上游合同和已验签的 Studio 0.1.19 ARM64 产物已具备；Android 验证器和真实归档模块测试通过。应用内下载/导入/安装、本机启动、完整 Phase 0 Go、Codex 实际运行和 Doze 检查仍待完成。 |
 | **iPhone & iPad (`opl-link`)** | 外部测试 / 源码构建 | 由独立仓库 [`gaofeng21cn/opl-link`](https://github.com/gaofeng21cn/opl-link) 维护与分发 |
 
 > Phase 1 不承诺后台 FCM 系统推送，回到前台时自动重连并同步最新状态。本地开发与自动化门禁在 Apple Silicon ARM64 Android 15/16 AVD 上执行（结论标注为 `emulator_qualified`），小米 HyperOS 后台策略等厂商 ROM 真机行为将在后续灰度期通过 [设备测试模板](.github/ISSUE_TEMPLATE/beta-device-report.md) 收集实测验证。

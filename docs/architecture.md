@@ -124,7 +124,7 @@ flowchart TB
 
 ## 4. 可选 Android 本机节点架构（`:core:local-runtime`）
 
-Android 本机节点合同已由 `one-person-lab-app` 持有。本机节点默认关闭，生产启用至少要求可信分发提供并通过校验的 `opl_studio_android_runtime.v1` manifest、manifest 与产物 SHA-256 一致、完整 Phase 0 Go 回执，以及通过 AVD 资格验收的 `localHost` 构建。Studio owner 已构建 ARM64 Studio 0.1.19 运行时与 manifest，并用合同 pinned Ed25519 SSHSIG 身份验签；这一产物尚未接入 Android 客户端。当前 API 35 AVD 已验证 PRoot guest 内 Node v26.13.1 版本及 HTTPS 可达性，Studio、Codex 完整运行与 Doze 探针仍未完成，完整 Go 探针尚未完成。`DocumentsProvider` 私有工作区读写、目录选择器与符号链接隔离已通过 API 35 ARM64 AVD 验证。
+Android 本机节点合同已由 `one-person-lab-app` 持有。本机节点默认关闭，生产启用至少要求可信分发提供并通过校验的 `opl_studio_android_runtime.v1` manifest、manifest 与产物 SHA-256 一致、完整 Phase 0 Go 回执，以及通过 AVD 资格验收的 `localHost` 构建。Studio owner 已构建 ARM64 Studio 0.1.19 运行时与 manifest，并用合同 pinned Ed25519 SSHSIG 身份验签。`:core:local-runtime` 已实现固定公钥验签、manifest 与归档摘要检查、tar/gzip 路径及 symlink/PAX 校验，模块 JVM 单测已对真实归档完成全量扫描；API 35 ARM64 AVD instrumentation 也通过有效签名接受和篡改拒绝测试。应用内下载/导入、安装与启动路径仍未接入。当前 API 35 AVD 已验证 PRoot guest 内 Node v26.13.1 版本及 HTTPS 可达性，Studio、Codex 完整运行与 Doze 探针仍未完成，完整 Go 探针尚未完成。`DocumentsProvider` 私有工作区读写、目录选择器与符号链接隔离已通过 API 35 ARM64 AVD 验证。
 
 ```mermaid
 flowchart LR
