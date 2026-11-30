@@ -99,13 +99,13 @@ The planned companion experience connects in three steps:
 
 ## Availability & Roadmap
 
-The remote companion is the active delivery track. The standalone OPL Link Host and OPL App integrated Host both remain in scope. Multi-Harness routing, real-host acceptance, and phone/tablet AVD acceptance remain in progress. The optional local node has a separate upstream contract and runtime gate. Current Phase 0 evidence establishes Node v26.13.1 execution and HTTPS reachability inside the PRoot guest, while Studio and local Codex runtime qualification remain open.
+The remote companion is the active delivery track. The standalone OPL Link Host and OPL App integrated Host both remain in scope. The implementation is merged to `main`; online account discovery, OPL App integrated Host, TURN/P2P, recovery behavior, and some phone/tablet continuity checks remain to be accepted. The optional local node has a separate upstream contract and runtime gate. An owner-built Studio 0.1.19 ARM64 runtime, manifest, and pinned-key SSHSIG are available locally and verified. Android has not yet integrated that artifact. Current Phase 0 evidence establishes Node v26.13.1 execution and HTTPS reachability inside the PRoot guest, while Studio/Codex runtime and Doze qualification remain open.
 
 | Track / Platform | Status | Notes |
 | --- | --- | --- |
-| **Repository** | Remote companion implementation | Five Gradle modules and protocol core are on `main`. No public APK is available. |
-| **Remote companion (`base` APK)** | In implementation and integration | Multi-Harness routing, real-host acceptance, and phone/tablet AVD qualification remain before beta. |
-| **On-device Codex and tablet Studio (`localHost` APK)** | Separate, gated qualification | The upstream contract is in place. The current AVD evidence covers the probes recorded in the Phase 0 receipt. Trusted runtime provenance and any remaining qualification gates remain open. |
+| **Repository** | Remote companion candidate on `main` | Multi-Harness implementation, signed local APK candidate, and emulator checks are available. No public APK is available. |
+| **Remote companion (`base` APK)** | Implementation merged, acceptance in progress | Isolated Host/Relay, phone/tablet AVD, and signed APK checks pass. Online account discovery and production Host/network recovery checks remain open before beta. |
+| **On-device Codex and tablet Studio (`localHost` APK)** | Separate, gated qualification | The upstream contract and signed Studio 0.1.19 ARM64 artifact are available. Android-side artifact verification/integration, full Phase 0 Go, Codex operation, and Doze checks remain open. |
 | **iPhone & iPad (`opl-link`)** | External Beta / Source Build | Tracked and distributed separately in [`gaofeng21cn/opl-link`](https://github.com/gaofeng21cn/opl-link) |
 
 > Background push notifications (FCM) are not promised for Phase 1; bringing the app back to the foreground automatically reconnects and syncs latest host state. Local engineering checks use ARM64 Android 15/16 AVDs (`emulator_qualified`), while OEM ROM behavior (such as Xiaomi HyperOS background policies) will be validated via GitHub Releases beta device reports ([`.github/ISSUE_TEMPLATE/beta-device-report.md`](.github/ISSUE_TEMPLATE/beta-device-report.md)).

@@ -56,7 +56,7 @@ Release APK 只由维护者本机通过 `scripts/android/build-release.sh` 签�
    - 目标命令（Phase 1 落位后）：`./gradlew :core:link-protocol:test`
    - 覆盖：严格 JSON 解码（拒绝重复键、非法 UTF-8、超深嵌套）、`RTCH` 12 字节与 `DSHF` 17 字节分片/乱序/超时边界、[`fixtures/protocol/noise-ik.json`](../fixtures/protocol/noise-ik.json) 确定性向量、通过 [`fixtures/protocol/node-noise-peer.mjs`](../fixtures/protocol/node-noise-peer.mjs) 与 `@lukeburns/clatterjs@1.0.0` 执行双向 Noise 握手与加解密互通、canonical 投影去重。
 3. **第三层：PRoot 调用边界（AOSP API 35 ARM64 AVD）**
-   - `scripts/phase0/run-native-node.sh emulator-5558` 在应用 UID 和 SELinux `untrusted_app` 域检查 PRoot 与 ARM64 guest。当前脚本覆盖 PRoot 版本、guest Node v26.13.1 及应用域和 guest HTTPS 探针；不能替代完整 Studio/Codex PoC、Doze 或运行时产物来源认证。
+   - `scripts/phase0/run-native-node.sh emulator-5558` 在应用 UID 和 SELinux `untrusted_app` 域检查 PRoot 与 ARM64 guest。当前脚本覆盖 PRoot 版本、guest Node v26.13.1 及应用域和 guest HTTPS 探针；不能替代 Android 客户端对已验签运行时产物的接入、完整 Studio/Codex PoC 或 Doze 验收。
 4. **第四层：真机/Studio 联调测试（可控环境，显式开启）**
    - 命令：`ANDROID_SERIAL=emulator-5556 ./scripts/android-link-live-test.sh`。脚本使用相邻 `opl-link` checkout 的真实 `host/` 与 `service/`，启动隔离 Relay 和 Host，再经 Android WSS、Noise IK 与 loopback 验证扫码配对、bootstrap、Antigravity Desktop 只读 transcript、写操作拒绝，以及 300 KB 分片附件上传和 staged 文件 SHA-256。该 fixture 不代表 Gateway 登录/Cloud grant 账号发现、TURN/P2P、断线恢复或真实用户 Host 均已验收。
 5. **第五层：ARM64 AVD UI 与运行时门禁（`emulator_qualified`）**

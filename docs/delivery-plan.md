@@ -21,8 +21,8 @@
 | **原生会话体验** | `WP-1.3` | **实现完成，交互覆盖持续补齐**。多 Harness 目录、线程分页/按需读取、审批和结构化问题、模型选择、附件、工作区浏览/下载分享、自适应布局已实现；手机/平板基础 UI instrumentation、远端多片上传、`If-Match` 分段下载及本机 DocumentsProvider/SAF instrumentation 通过。 | 继续覆盖真实 Host 能力矩阵、审批与结构化提问交互、工作区系统文件保存/分享，并验证旋转/窗口变化时会话、草稿与滚动状态连续。 |
 | **远程伴侣资格** | `WP-1.4` | **候选已验证，公开灰度未发布**。本机 `baseRelease` 已由固定 JKS 签名并通过 APK 检查，在平板 API 35 AVD 安装启动；手机/平板基础 UI 和真实隔离 Host/Relay 流程通过。当前没有公开 APK 或 Release。 | 用专用账号完成线上发现，补齐设备/网络路径与状态恢复覆盖后，按用户明确的发布指令运行 `publish-beta.sh` 并回读 Release 附件。 |
 | **本机节点合同** | `WP-2.0` | **已完成**。上游 Android 本机节点合同已合入 `one-person-lab-app`，并与远程伴侣能力解耦。 | 生产实现遵循合同的运行时清单信任、私有工作区、独立设备身份、局部失败降级和显式启用约束。 |
-| **本机运行时产物** | `WP-2.1` | **待运行时负责人交付**。由 `opl-studio` 生成可验证的 ARM64 headless 运行时 manifest 与产物。 | 来自可信分发的 manifest 验证成功，产物 SHA-256 匹配；仅本机临时构建加 SHA-256 不能作为生产来源认证。 |
-| **本机节点与工作区** | `WP-2.2` | **工作区层通过 AVD，执行运行时待验**。私有工作区、严格 `DocumentsProvider` / SAF 与符号链接隔离已在 API 35 ARM64 AVD instrumentation 通过 4/4；本机 Codex 执行、生命周期和局部失败处理仍须结合可信打包运行时验收。 | 在合格 `localHost` 构建中完成启动、停止、升级回滚、工作区读写、DNS、断网和进程清理检查；启动失败不影响远程电脑。 |
+| **本机运行时产物** | `WP-2.1` | **ARM64 产物、manifest 与来源签名已生成并验签**。`opl-studio` canonical main `0cd0d361f4bf55ac1e61611936ece4357d6042df` 已交付 Studio 0.1.19 / Codex 0.172.0 运行时；manifest 记录实际镜像源码提交，SSHSIG 以固定 Ed25519 身份验证通过。rootfs 压缩包为 834,893,034 bytes，SHA-256 `13138f28e8e77f8488708da2fd42b9ca7e36206822e7c7315357c99cdacc22b3`。当前归档、manifest 和签名在构建机临时目录，尚未发布 runtime tag 或 Release。 | Android 端下载/导入实际产物，独立校验 pinned SSHSIG、manifest 字段和归档 SHA-256，并在安装前拒绝无效来源或不匹配产物。 |
+| **本机节点与工作区** | `WP-2.2` | **工作区层通过 AVD，执行运行时待验**。私有工作区、严格 `DocumentsProvider` / SAF 与符号链接隔离已在 API 35 ARM64 AVD instrumentation 通过 4/4；Android 端尚未接入运行时产物验证、下载、安装和启动，本机 Codex 执行、生命周期和局部失败处理仍待验。 | 在合格 `localHost` 构建中完成签名 manifest 与归档校验、启动、停止、升级回滚、工作区读写、DNS、断网和进程清理检查；启动失败不影响远程电脑。 |
 | **平板工作台** | `WP-2.3` | **待实现与验收**。宽屏内嵌 Studio WebView 和受控文件选择桥接单独交付。 | ARM64 平板 AVD 验证本机鉴权 WebView、SAF 文件选择、返回手势和主机切换状态隔离。 |
 | **本机节点发布** | `WP-2.4` | **被资格门禁阻塞**。离线工作、保活、完整卸载和侧载灰度等完整门禁尚未开始验收。 | 只有运行时 manifest、Phase 0 Go 与本机节点 AVD 验收全部通过后，才可启用生产入口或发布 `localHost` 灰度。 |
 | **手机扩展** | `WP-3.x` | **按需规划**。按上游扩展合同逐项加入请求级手机能力。 | 扩展默认关闭、逐请求显式选择、发送后清除，局部失败不阻塞远程会话主链路。 |
@@ -31,7 +31,7 @@
 
 ## Phase 0 本机运行时门禁
 
-Phase 0 仍按 [`phase-0-poc-plan.md`](phase-0-poc-plan.md) 执行。当前已完成 PRoot 入口、最小 guest 命令、guest Node v26.13.1 和应用域及 guest HTTPS 可达性探针。Studio `/healthz` 与 `/api/link/bootstrap`、Codex 十轮真实联网与文件操作、`opld` 状态接口以及 15 分钟 Doze 恢复尚未验证。不得将已通过的局部探针表述为完整 PRoot + Studio + Codex Go，或据此启用面向用户的本机节点。
+Phase 0 仍按 [`phase-0-poc-plan.md`](phase-0-poc-plan.md) 执行。当前已完成 PRoot 入口、最小 guest 命令、guest Node v26.13.1 和应用域及 guest HTTPS 可达性探针。Studio `/healthz` 与 `/api/link/bootstrap`、Codex 十轮真实联网与文件操作、`opld` 状态接口以及 15 分钟 Doze 恢复尚未验证。Studio 0.1.19 ARM64 产物与签名 manifest 已由 owner 构建和验签，但 Android 客户端还未消费该产物。不得将这些局部结果表述为完整 PRoot + Studio + Codex Go，或据此启用面向用户的本机节点。
 
 AVD 结果只标注为 `emulator_qualified`，并且限定到实际执行的探针、构建和 API 版本。真机、HyperOS 后台策略、厂商内核兼容和真实蜂窝网络路径仍需各自的设备证据。
 
@@ -41,7 +41,7 @@ AVD 结果只标注为 `emulator_qualified`，并且限定到实际执行的探�
 | --- | --- | --- |
 | **`source_verified`** | 文档链接、JSON 合同字段、蓝图边界和仓库静态门禁有效。 | Android 编译、运行时行为和产品验收。 |
 | **`jvm_protocol_verified`** | Wire 编解码、严格校验、Noise 握手与分片，以及覆盖到的状态逻辑正确。 | UI、Android Keystore、WebRTC 实际路径和 PRoot 客体运行。 |
-| **`emulator_qualified`** | 指定 Android ARM64 AVD 上，明确执行的应用、构建和探针通过。当前 Phase 0 局部覆盖 API 35 PRoot 启动、最小 guest 命令、应用域与 guest Node v26.13.1 及 HTTPS 可达性、ELF 对齐。 | Studio、Codex 完整运行、`opld`、Doze 探针，以及厂商 ROM 和真机行为。 |
+| **`emulator_qualified`** | 指定 Android ARM64 AVD 上，明确执行的应用、构建和探针通过。当前 Phase 0 局部覆盖 API 35 PRoot 启动、最小 guest 命令、应用域与 guest Node v26.13.1 及 HTTPS 可达性、ELF 对齐。 | Android 内消费已验签 Studio 运行时、Studio/Codex 完整运行、`opld`、Doze 探针，以及厂商 ROM 和真机行为。 |
 | **`beta_physical_device_readback`** | 指定实体机、系统版本和网络环境下，反馈记录所覆盖的端到端行为。 | 未覆盖的设备、系统版本及网络场景。 |
 
 任何 Release、PR 或状态说明均须按证据覆盖范围表述，不将局部通过推及整条产品链路。
