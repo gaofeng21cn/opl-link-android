@@ -10,7 +10,8 @@
     "wire_contract": "https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-wire.json",
     "internet_contract": "https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-internet.json",
     "extensions_contract": "https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-extensions.json",
-    "ios_reference_repo": "https://github.com/gaofeng21cn/opl-link"
+    "ios_reference_repo": "https://github.com/gaofeng21cn/opl-link",
+    "universal_host": "https://github.com/gaofeng21cn/one-person-lab-app/blob/main/docs/product/opl-link-universal-host.md"
   },
   "protocol_pin": {
     "wire_schema": "opl_link_studio_wire.v2",
@@ -24,6 +25,7 @@
     "allowed_methods": [
       "listThreads",
       "readThread",
+      "readThreadItem",
       "startTurn",
       "steerTurn",
       "interruptTurn",
@@ -37,7 +39,8 @@
       "setArchived"
     ],
     "single_codex_authority": true,
-    "dsh_agent_loop_allowed": false
+    "dsh_agent_loop_allowed": false,
+    "remote_execution_owner": "selected_host_and_harness"
   },
   "android_toolchain": {
     "language": "kotlin",
@@ -71,6 +74,20 @@
       "upstream_contract_prerequisite": "one-person-lab-app_android_local_host_contract"
     }
   },
+  "local_host_runtime_admission": {
+    "manifest_schema": "opl_studio_android_runtime.v1",
+    "manifest_owner_ref": "https://github.com/gaofeng21cn/opl-studio/blob/main/docs/oci-distribution.md",
+    "source_evidence": "phase0_proves_only_untrusted_app_proot_and_minimal_arm64_guest",
+    "production_activation_requires": [
+      "phase_0_go_receipt",
+      "canonical_studio_release",
+      "independent_manifest_provenance_or_signature",
+      "manifest_artifact_sha256_match",
+      "verified_tar_entries_and_rootfs_symlink_bounds",
+      "qualified_localHost_avd"
+    ],
+    "co_shipped_manifest_sha256_is_release_authentication": false
+  },
   "wp_1_1_implementation": {
     "qualification": "source_and_local_build"
   },
@@ -86,14 +103,19 @@
       "form_factor": "phone",
       "abi": "arm64-v8a",
       "api_level": 35,
-      "window_classes": ["Compact"]
+      "window_classes": [
+        "Compact"
+      ]
     },
     {
       "id": "xiaomi-flagship-tablet-api35",
       "form_factor": "tablet",
       "abi": "arm64-v8a",
       "api_level": 35,
-      "window_classes": ["Expanded", "Medium"]
+      "window_classes": [
+        "Expanded",
+        "Medium"
+      ]
     }
   ],
   "evidence_boundary": {

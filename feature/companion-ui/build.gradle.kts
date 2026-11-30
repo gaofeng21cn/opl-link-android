@@ -29,6 +29,9 @@ kotlin {
 dependencies {
     implementation(project(":core:link-protocol"))
     implementation(project(":core:link-transport"))
+    implementation(libs.androidx.activity.compose)
+    implementation("com.google.zxing:core:3.5.4")
     api(libs.androidx.material3)
     implementation(libs.androidx.material3.adaptive)
+    testImplementation(libs.junit)
 }

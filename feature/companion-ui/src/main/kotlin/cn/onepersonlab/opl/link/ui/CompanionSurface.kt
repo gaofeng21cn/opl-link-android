@@ -1,14 +1,293 @@
 package cn.onepersonlab.opl.link.ui
 
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.runtime.Composable
+import android.content.Intent
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
+import androidx.window.core.layout.WindowWidthSizeClass
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import cn.onepersonlab.opl.link.protocol.CanonicalDirectory
+import cn.onepersonlab.opl.link.protocol.CanonicalThread
+import cn.onepersonlab.opl.link.protocol.Harness
+import cn.onepersonlab.opl.link.protocol.ProjectIdentity
+import cn.onepersonlab.opl.link.transport.HostRef
+import cn.onepersonlab.opl.link.transport.LinkRepository
+import java.util.Locale
+
+private val CanvasLight = androidx.compose.ui.graphics.Color(0xFFF3F5FA)
+private val CanvasDark = androidx.compose.ui.graphics.Color(0xFF1C2028)
+private val SurfaceDark = androidx.compose.ui.graphics.Color(0xFF272C36)
+private val AccentLight = androidx.compose.ui.graphics.Color(0xFF4C65AD)
+private val AccentDark = androidx.compose.ui.graphics.Color(0xFFA2BAF2)
+private val AmberLight = androidx.compose.ui.graphics.Color(0xFF946013)
+private val AmberDark = androidx.compose.ui.graphics.Color(0xFFE7B768)
 
 @Composable
-fun CompanionSurface() {
-    MaterialTheme {
-        Surface(modifier = Modifier.fillMaxSize()) {}
+fun OplLinkTheme(content: @Composable () -> Unit) {
+    val dark = androidx.compose.foundation.isSystemInDarkTheme()
+    val colors = if (dark) darkColorScheme(
+        primary = AccentDark, background = CanvasDark, surface = SurfaceDark, secondary = AmberDark,
+        error = androidx.compose.ui.graphics.Color(0xFFFFB4AB),
+    ) else lightColorScheme(
+        primary = AccentLight, background = CanvasLight, surface = androidx.compose.ui.graphics.Color.White,
+        secondary = AmberLight, error = androidx.compose.ui.graphics.Color(0xFFB3261E),
+    )
+    MaterialTheme(colorScheme = colors, content = content)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AppRoot(
+    repository: LinkRepository,
+    model: CompanionModel,
+    initialLink: String?,
+    onPairLinkConsumed: () -> Unit,
+    shareIntent: Intent? = null,
+    onShareIntentConsumed: () -> Unit = {},
+) {
+    val context = LocalContext.current
+    var showConnections by remember { mutableStateOf(initialLink != null || model.pairedHosts.isEmpty()) }
+    var firstLink by remember(initialLink) { mutableStateOf(initialLink) }
+    var showStatus by remember { mutableStateOf(false) }
+    var pendingShare by remember { mutableStateOf<Intent?>(null) }
+    val currentStatus by rememberUpdatedState(model.status)
+
+    LaunchedEffect(initialLink) {
+        if (initialLink != null) { firstLink = initialLink; showConnections = true }
+    }
+    LaunchedEffect(shareIntent) { if (shareIntent != null) pendingShare = shareIntent }
+    LaunchedEffect(currentStatus) { if (currentStatus != null) showStatus = true }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text("OPL Link")
+                        model.selectedHost?.let {
+                            Text(it.name, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                },
+                navigationIcon = {
+                    if (model.target?.thread != null || model.selectedHarness != null) {
+                        TextButton(onClick = model::back) { Text("返回") }
+                    }
+                },
+                actions = {
+                    IconButton(onClick = model::refresh, enabled = !model.loading) { Text("↻", style = MaterialTheme.typography.titleLarge) }
+                    TextButton(onClick = { showConnections = true }) { Text("连接") }
+                },
+            )
+        },
+    ) { insets ->
+        BoxWithConstraints(Modifier.fillMaxSize().padding(insets)) {
+            val widthClass = currentWindowAdaptiveInfo().windowSizeClass.windowWidthSizeClass
+            val compact = widthClass == WindowWidthSizeClass.COMPACT
+            val expanded = widthClass == WindowWidthSizeClass.EXPANDED
+            val target = model.target
+            val selected = model.selectedHost
+            if (compact) {
+                if (target?.thread != null && model.detail != null) {
+                    ConversationPane(model, pendingShare, {
+                        pendingShare = null
+                        clearIncoming(context)
+                        onShareIntentConsumed()
+                    }, Modifier.fillMaxSize())
+                } else DirectoryPane(model, model::newConversation, Modifier.fillMaxSize())
+            } else {
+                val narrow = !expanded
+                Row(Modifier.fillMaxSize()) {
+                    HostRail(model.pairedHosts, selected, model::selectHost, narrow)
+                    if (selected == null || target?.thread == null) DirectoryPane(model, model::newConversation, Modifier.fillMaxSize())
+                    else {
+                        ThreadListPane(model, Modifier.width(if (narrow) 286.dp else 310.dp).fillMaxHeight())
+                        HorizontalDivider(Modifier.fillMaxHeight().width(1.dp))
+                        ConversationPane(model, pendingShare, {
+                            pendingShare = null
+                            clearIncoming(context)
+                        onShareIntentConsumed()
+                        }, Modifier.weight(1f).fillMaxHeight())
+                    }
+                }
+            }
+        }
+    }
+    if (showConnections) {
+        ConnectionSheet(
+            repo = repository, account = repository.account, paired = model.pairedHosts, initialLink = firstLink,
+            onConnected = {
+                model.paired(it)
+                showConnections = false
+                firstLink = null
+                onPairLinkConsumed()
+            },
+            onRemoved = { model.removeHost(it); model.refreshPairedHosts() },
+            onSignOut = model::signOut,
+            dismiss = {
+                showConnections = false
+                if (firstLink != null) { firstLink = null; onPairLinkConsumed() }
+            },
+        )
+    }
+    if (showStatus && model.status != null) {
+        AlertDialog(
+            onDismissRequest = { showStatus = false },
+            title = { Text(if (model.unknown) "操作结果待确认" else "连接状态") },
+            text = { Text(model.status.orEmpty()) },
+            confirmButton = {
+                TextButton(onClick = { showStatus = false; if (model.unknown) model.refresh() }) {
+                    Text(if (model.unknown) "刷新状态" else "知道了")
+                }
+            },
+        )
+    }
+}
+
+private fun clearIncoming(context: android.content.Context) {
+    val activity = context as? android.app.Activity ?: return
+    activity.setIntent(Intent(activity.intent.action).setClass(activity, activity.javaClass))
+}
+
+@Composable
+private fun HostRail(hosts: List<HostRef>, selected: HostRef?, onSelect: (HostRef) -> Unit, narrow: Boolean) {
+    NavigationRail(Modifier.width(if (narrow) 72.dp else 236.dp), containerColor = MaterialTheme.colorScheme.surface) {
+        if (!narrow) Text("电脑", Modifier.padding(horizontal = 20.dp, vertical = 12.dp), style = MaterialTheme.typography.titleMedium)
+        hosts.forEach { host ->
+            NavigationRailItem(
+                selected = host.key == selected?.key, onClick = { onSelect(host) },
+                icon = { Text(if (narrow) host.name.take(1).uppercase(Locale.ROOT) else "⌘") },
+                label = { Text(host.name, maxLines = 1) }, alwaysShowLabel = !narrow,
+                modifier = if (narrow) Modifier else Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun DirectoryPane(model: CompanionModel, onNew: (Harness) -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier.padding(horizontal = 16.dp)) {
+        HostAndHarnessSelector(model, onNew)
+        if (model.selectedHost == null) EmptyState(
+            "连接一台电脑", "这里会显示电脑上的 Codex、Antigravity 和 DSH 会话。", "连接电脑", model::refreshPairedHosts,
+        ) else ThreadListPane(model, Modifier.weight(1f).fillMaxWidth())
+    }
+}
+
+@Composable
+private fun HostAndHarnessSelector(model: CompanionModel, onNew: (Harness) -> Unit) {
+    val context = LocalContext.current
+    val host = model.selectedHost
+    Column(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("电脑与 Harness", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            if (host != null) TextButton(onClick = model::refresh, enabled = !model.loading) { Text("刷新") }
+        }
+        if (model.pairedHosts.size > 1) {
+            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                model.pairedHosts.forEach { ref ->
+                    FilterChip(host?.key == ref.key, { model.selectHost(ref) }, label = { Text(ref.name) })
+                }
+            }
+        }
+        // WorkspaceActivity is declared only by the localHost app manifest, so its
+        // presence is the variant capability gate and keeps base free of this entry.
+        val localWorkspace = remember(context) {
+            runCatching {
+                context.packageManager.resolveActivity(
+                    Intent().setClassName(context, "cn.onepersonlab.opl.link.runtime.WorkspaceActivity"),
+                    android.content.pm.PackageManager.MATCH_DEFAULT_ONLY,
+                ) != null
+            }.getOrDefault(false)
+        }
+        if (localWorkspace) OutlinedButton(onClick = {
+            context.startActivity(Intent().setClassName(context, "cn.onepersonlab.opl.link.runtime.WorkspaceActivity"))
+        }) { Text("本机工作区") }
+        if (host == null) return@Column
+        if (model.harnesses.isEmpty() && model.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        model.harnesses.forEach { harness ->
+            Row(Modifier.fillMaxWidth().clickable { model.selectHarness(harness) }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(harness.name, style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        when {
+                            !harness.online -> "离线"
+                            !harness.writable -> "只读监看"
+                            else -> "在线 · 可写"
+                        },
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (harness.supports(cn.onepersonlab.opl.link.protocol.LinkInvokeMethod.startTurn)) {
+                    TextButton(onClick = { onNew(harness) }) { Text("新对话") }
+                }
+            }
+        }
+        model.status?.let {
+            if (!model.unknown) Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun ThreadListPane(model: CompanionModel, modifier: Modifier = Modifier) {
+    Column(modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+        val groups = remember(model.threads) { CanonicalDirectory.group(model.threads) }
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            groups.forEach { (project, rows) ->
+                item(key = "project:" + projectKey(project)) {
+                    Text(projectLabel(project, rows), Modifier.padding(top = 12.dp, bottom = 4.dp),
+                        style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                items(rows, key = { thread -> "\${thread.harnessId.length}:\${thread.harnessId}\${thread.canonicalThreadId}" }) { thread ->
+                    val selected = model.target?.harness == thread.harnessId && model.target?.thread == thread.canonicalThreadId
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.fillMaxWidth().clickable { model.openThread(thread) },
+                    ) {
+                        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                            Text(thread.title, style = MaterialTheme.typography.bodyLarge, maxLines = 2)
+                            Text(thread.harnessId + " · " + thread.projectLabel, style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (thread.readOnly) Text("只读", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
+            if (model.loading && model.threads.isEmpty()) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            if (!model.loading && model.threads.isEmpty()) item {
+                EmptyState("暂无会话", "选择在线 Harness 开始对话，或刷新电脑状态。", null, {})
+            }
+        }
+    }
+}
+
+private fun projectKey(value: ProjectIdentity) = when (value) {
+    is ProjectIdentity.Canonical -> "id:" + value.id
+    is ProjectIdentity.Workspace -> "path:" + value.path
+    ProjectIdentity.Temporary -> "temporary"
+}
+private fun projectLabel(project: ProjectIdentity, rows: List<CanonicalThread>) = when (project) {
+    ProjectIdentity.Temporary -> "临时对话"
+    is ProjectIdentity.Canonical -> rows.firstOrNull()?.projectLabel ?: project.id
+    is ProjectIdentity.Workspace -> rows.firstOrNull()?.projectLabel ?: project.path
+}
+
+@Composable
+private fun EmptyState(title: String, detail: String, action: String?, onAction: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(title, style = MaterialTheme.typography.titleLarge)
+        Text(detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        action?.let { OutlinedButton(onClick = onAction) { Text(it) } }
     }
 }

@@ -23,6 +23,10 @@ Before shipping any third-party library or prebuilt native binary in Phase 1 or 
 2. License identifier and full license text stored under `licenses/` (compatible with `16KB` ELF alignment for all `.so` payloads);
 3. Verification that no hidden DSH agent loop, model credentials store, or unpinned remote binary downloader is introduced.
 
+## Android WebRTC
+
+The Android transport uses [WebRTC Android SDK](https://github.com/webrtc-sdk/android) `io.github.webrtc-sdk:android:150.7871.09` for ICE, DTLS and ordered SCTP DataChannels. The source revision is `ceabf1aaee9a83bb571fb4e27dc591cc30123832`. The AAR SHA-256 is `a8698a45acc3e796b0a37b1abc89f662527c52093f473320428e55c0ca67c905`. All three ARM64 ELF LOAD segments use 16 KiB alignment. The Android integration creates one data channel and uses the packaged JNI binary. [License and bundled third-party notices](licenses/WebRTC-Android.txt)
+
 ## WP-1.1 Gradle Dependencies
 
 The [version catalog](gradle/libs.versions.toml) pins direct dependencies and plugins. The [verification metadata](gradle/verification-metadata.xml) records SHA-256 for their resolved artifacts and transitive dependencies. The [Wrapper properties](gradle/wrapper/gradle-wrapper.properties) pin the Gradle 8.14.6 distribution and its SHA-256.

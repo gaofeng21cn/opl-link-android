@@ -17,6 +17,10 @@ data class CanonicalThread(
     val updatedAtMillis: BigDecimal,
     val snapshot: JsonValue,
 ) {
+    val harnessId: String get() = snapshot["harnessId"]?.string ?: "codex"
+    val readOnly: Boolean get() = snapshot["readOnly"]?.boolean == true || harnessId == "antigravity-desktop"
+    internal val ownerKey get() = harnessId to canonicalThreadId
+
     companion object {
         private val scratch = listOf(
             "^/Users/[^/]+/Documents/Codex(?:/|$)",
@@ -63,16 +67,16 @@ data class CanonicalThread(
 object CanonicalDirectory {
     fun decode(value: JsonValue): List<CanonicalThread> {
         val rows = (value as? JsonValue.Array)?.values ?: (value["data"] as? JsonValue.Array)?.values.orEmpty()
-        val unique = linkedMapOf<String, CanonicalThread>()
+        val unique = linkedMapOf<Pair<String, String>, CanonicalThread>()
         for (row in rows) {
             val thread = try {
                 CanonicalThread.decode(row)
             } catch (_: WireException) {
                 continue
             }
-            val previous = unique[thread.canonicalThreadId]
+            val previous = unique[thread.ownerKey]
             if (previous == null || thread.updatedAtMillis > previous.updatedAtMillis) {
-                unique[thread.canonicalThreadId] = thread
+                unique[thread.ownerKey] = thread
             }
         }
         return unique.values.toList()
@@ -104,10 +108,10 @@ class SessionProjection(
     fun replaceThread(value: JsonValue, responseEpoch: UUID): Boolean {
         if (responseEpoch != epoch) return false
         val thread = CanonicalThread.decode(value["thread"] ?: value)
-        if (selected?.canonicalThreadId != thread.canonicalThreadId) refreshDue = null
+        if (selected?.ownerKey != thread.ownerKey) refreshDue = null
         selected = thread
         conversations = conversations.map {
-            if (it.canonicalThreadId == thread.canonicalThreadId && it.updatedAtMillis <= thread.updatedAtMillis) thread
+            if (it.ownerKey == thread.ownerKey && it.updatedAtMillis <= thread.updatedAtMillis) thread
             else it
         }
         return true
@@ -119,6 +123,7 @@ class SessionProjection(
      */
     fun observe(event: OwnerEvent) {
         val thread = selected ?: return
+        if (event.params["harnessId"]?.string?.let { it != thread.harnessId } == true) return
         if (event.threadId != null && event.threadId != thread.canonicalThreadId) return
         if (event.cursorlessDelta || event.method.startsWith("item/") || event.method.startsWith("turn/")) {
             if (refreshDue == null) refreshDue = clockMillis() + DELTA_COALESCE_MILLIS

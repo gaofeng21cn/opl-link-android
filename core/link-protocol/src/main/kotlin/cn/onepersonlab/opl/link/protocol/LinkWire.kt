@@ -5,6 +5,7 @@ import java.util.UUID
 enum class LinkInvokeMethod(val mutates: Boolean = false) {
     listThreads,
     readThread,
+    readThreadItem,
     startTurn(true),
     steerTurn(true),
     interruptTurn(true),

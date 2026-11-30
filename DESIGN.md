@@ -1,6 +1,6 @@
 # OPL Link Android 设计规范
 
-DSH Go 是 OPL Link 视觉与移动工作流的核心参考对象：低饱和中性冷灰底色、清晰高对比正文、轻量折叠的过程与文件卡、蓝色仅承担交互操作与选中态。Android 端采用 **Kotlin + Jetpack Compose + Material 3 Adaptive** 原生组件，同时在宽屏平板上为本机节点保留内置 Studio WebView 的无缝桥接。
+OPL Link 的 iOS、Web 与 Android 客户端共用相同的移动体验方向：低饱和中性冷灰底色、清晰高对比正文、轻量折叠的过程与文件卡、蓝色仅承担交互操作与选中态。Android 端采用 **Kotlin + Jetpack Compose + Material 3 Adaptive** 原生组件。宽屏平板上的本机 Studio WebView 属于单独验收的可选 Android 运行时范围。
 
 ## 色彩与视觉层级
 
@@ -27,7 +27,7 @@ DSH Go 是 OPL Link 视觉与移动工作流的核心参考对象：低饱和中
 | --- | --- | --- |
 | **Compact (`width < 600dp`)** | 手机竖屏、折叠屏外屏、窄分屏 | 单列栈导航；列表与对话切换；工具过程默认折叠；审批、结构化问题与附件面板采用 Material 3 `ModalBottomSheet`（严格适配导航栏与 `imePadding()`） |
 | **Medium (`600dp <= width < 840dp`)** | 折叠屏展开态、小平板竖屏、分屏 | 左侧 `NavigationRail` + `ListDetailPaneScaffold` 双栏自适应；保证输入栏与动作按钮在键盘弹出时始终可达 |
-| **Expanded (`width >= 840dp`)** | 小米平板横/竖宽屏、桌面模式 / DeX | 常驻设备与会话侧栏（宽度 `240dp – 320dp`）+ 主对话区（正文最大宽度 `760dp`）+ 可选右侧辅助栏（文件预览、Git 变更、审批详情）；针对本机节点额外提供「打开完整 Studio 工作台」按钮 |
+| **Expanded (`width >= 840dp`)** | 小米平板横/竖宽屏、桌面模式 / DeX | 常驻设备与会话侧栏（宽度 `240dp – 320dp`）+ 主对话区（正文最大宽度 `760dp`）+ 可选右侧辅助栏（文件预览、Git 变更、审批详情）；本机工作台入口仅在 Android 本机节点通过资格验收后启用 |
 
 - **内容宽度上限**：审批正文最大 `640dp`、底部动作区最大 `680dp`、对话正文最大 `760dp`，避免大屏平板上出现过长单行阅读疲劳。
 - **状态连续性**：屏幕旋转、折叠屏开合、多窗口拖拽缩放、深浅色切换及系统字体缩放切换时，**不得重建宿主 `ViewModel` / `AppModel` 或赋新页面 identity**；选中的电脑（含「本机」）、`canonical_thread_id`、输入框草稿、未确认提示横幅、待处理请求状态及滚动位置必须原样保持。
@@ -43,9 +43,9 @@ DSH Go 是 OPL Link 视觉与移动工作流的核心参考对象：低饱和中
   - 结构化问题支持单选/多选/自由输入逐题翻页（保留已填输入）并显式提交。
 - **无障碍规范**：支持系统 `fontScale` `1.0x – 2.0x` 不截断关键按钮文字、所有可点击控件满足最低 `48dp x 48dp` 触控热区、完整配置 TalkBack `contentDescription` 与语义角色。
 
-## 平板 Studio WebUI 桥接规范（Phase 2）
+## Android 本机节点与平板 Studio WebUI（可选资格轨道）
 
-在 `Expanded` 宽屏下用户点击本机节点的「打开完整工作台」时，通过受限内嵌 WebView 挂载本机 `opl-studio` `dist/webui`，须满足：
+本机 Codex 执行和平板 WebView 独立于远程伴侣交付。只有在上游 Android 本机节点合同生效、打包运行时的 ARM64 AVD 实测通过后，才呈现本机节点或工作台入口。启用时，在 `Expanded` 宽屏下通过受限内嵌 WebView 挂载本机 `opl-studio` `dist/webui`，并满足：
 1. 注入或启用粗指针触控友好的样式提示（`pointer: coarse` 下显性化原本依赖 hover 出现的编辑/归档/删除操作，保证触控目标可达）；
 2. 重写 `WebChromeClient.onShowFileChooser`，接入 Android 原生 SAF 文件/目录选择器；
 3. 拦截系统返回手势：先通知前端关闭弹出层/抽屉，再退回原生对话界面；

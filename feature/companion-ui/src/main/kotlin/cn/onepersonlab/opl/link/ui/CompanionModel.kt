@@ -1,0 +1,787 @@
+package cn.onepersonlab.opl.link.ui
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import cn.onepersonlab.opl.link.protocol.*
+import cn.onepersonlab.opl.link.transport.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.Closeable
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+
+data class Target(val host: String, val harness: String, val thread: String?)
+
+/** The canonical Host owns every thread and mutation. This model only projects that state. */
+class CompanionModel(private val repo: LinkRepository) : ViewModel() {
+    var pairedHosts by mutableStateOf<List<HostRef>>(emptyList())
+        private set
+    var selectedHost by mutableStateOf<HostRef?>(null)
+        private set
+    var selectedHarness by mutableStateOf<Harness?>(null)
+        private set
+    val harness: Harness? get() = selectedHarness
+    var target by mutableStateOf<Target?>(null)
+        private set
+    var connection by mutableStateOf<HostConnection?>(null)
+        private set
+    var capabilities by mutableStateOf<HostCapabilities?>(null)
+        private set
+    var harnesses by mutableStateOf<List<Harness>>(emptyList())
+        private set
+    var threads by mutableStateOf<List<CanonicalThread>>(emptyList())
+        private set
+    var detail by mutableStateOf<CanonicalThread?>(null)
+        private set
+    var pending by mutableStateOf<List<JsonValue>>(emptyList())
+        private set
+    var busy by mutableStateOf(false)
+        private set
+    var loading by mutableStateOf(false)
+        private set
+    var status by mutableStateOf<String?>(null)
+        private set
+    var draft by mutableStateOf("")
+        private set
+    var unknown by mutableStateOf(false)
+        private set
+    var canConfirm by mutableStateOf(false)
+        private set
+
+    private val connections = ConcurrentHashMap<String, HostConnection>()
+    private val caches = ConcurrentHashMap<String, HostThreadCache>()
+    private val readers = ConcurrentHashMap<String, Job>()
+    private val uncertain = ConcurrentHashMap<String, Uncertain>()
+    private val draftsSaving = ConcurrentHashMap<String, Job>()
+    private var generation = 0L
+    private var eventRefresh: Job? = null
+    private var scrollKey = 0
+
+    private data class Uncertain(val method: String, val requestId: String, val at: Long)
+
+    init {
+        refreshPairedHosts()
+    }
+
+    val canWrite: Boolean
+        get() {
+            val active = target ?: return false
+            val hostConnection = connection ?: return false
+            val harness = harnesses.singleOrNull { it.id == active.harness } ?: return false
+            return !busy && !unknown && harness.online && harness.writable &&
+                hostConnection.capabilities.harnesses.any { it.id == harness.id }
+        }
+
+    val writable: Boolean get() = canWrite && detail?.readOnly != true
+
+    fun refreshPairedHosts() {
+        viewModelScope.launch {
+            pairedHosts = withContext(Dispatchers.IO) { repo.hosts() }
+            for (host in pairedHosts) {
+                if (!uncertain.containsKey(host.key)) {
+                    val state = withContext(Dispatchers.IO) { repo.uiState(uncertainKey(host.key)) }
+                    if (state != null) {
+                        uncertain[host.key] = Uncertain(
+                            state["method"]?.string ?: "mutation",
+                            state["requestId"]?.string ?: UUID.randomUUID().toString(),
+                            (state["createdAt"] as? JsonValue.Number)?.value?.toLong() ?: 0L,
+                        )
+                    }
+                }
+            }
+            if (selectedHost != null) unknown = isUncertain(selectedHost!!.key)
+        }
+    }
+
+    fun paired(host: HostRef) {
+        refreshPairedHosts()
+        selectHost(host)
+    }
+
+    fun removeHost(key: String) {
+        generation++
+        connections.remove(key)?.close()
+        readers.remove(key)?.cancel()
+        caches.remove(key)
+        uncertain.remove(key)
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { repo.forget(key) } }
+            pairedHosts = withContext(Dispatchers.IO) { repo.hosts() }
+            if (selectedHost?.key == key) resetSelection()
+        }
+    }
+
+    fun signOut() {
+        resetSelection()
+        readers.values.forEach(Job::cancel)
+        connections.values.forEach(Closeable::close)
+        readers.clear()
+        connections.clear()
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { repo.account.signOut() }
+                status = null
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                status = "账号已退出，部分电脑的授权撤销仍待确认。"
+            }
+            refreshPairedHosts()
+        }
+    }
+
+    fun selectHost(host: HostRef) {
+        if (selectedHost?.key == host.key) {
+            if (connection == null) connect(host)
+            return
+        }
+        saveDraft()
+        generation++
+        selectedHost = host
+        selectedHarness = null
+        target = null
+        connection = null
+        capabilities = null
+        harnesses = emptyList()
+        threads = emptyList()
+        detail = null
+        pending = emptyList()
+        draft = ""
+        unknown = isUncertain(host.key)
+        canConfirm = false
+        status = null
+        connect(host)
+    }
+
+    fun selectHarness(harness: Harness) {
+        val host = selectedHost ?: return
+        if (selectedHarness?.id == harness.id && target?.thread == null) return
+        saveDraft()
+        generation++
+        selectedHarness = harness
+        target = Target(host.key, harness.id, null)
+        detail = null
+        draft = ""
+        pending = emptyList()
+        canConfirm = false
+        listThreads()
+        loadDraft()
+    }
+
+    fun newConversation(harness: Harness) {
+        if (!harness.writable || !harness.supports(LinkInvokeMethod.startTurn)) {
+            status = "这个 Harness 当前只支持查看会话。"
+            return
+        }
+        selectHarness(harness)
+    }
+
+    fun openThread(thread: CanonicalThread) {
+        val host = selectedHost ?: return
+        saveDraft()
+        generation++
+        selectedHarness = harnesses.singleOrNull { it.id == thread.harnessId }
+        target = Target(host.key, thread.harnessId, thread.canonicalThreadId)
+        detail = null
+        unknown = isUncertain(host.key)
+        canConfirm = false
+        draft = ""
+        scrollKey++
+        loadCachedThread(host.key, thread.harnessId, thread.canonicalThreadId, generation)
+        loadDraft()
+        refreshThread()
+        listPending()
+    }
+
+    fun back() {
+        if (target?.thread != null) {
+            saveDraft()
+            generation++
+            target = selectedHarness?.let { Target(selectedHost?.key.orEmpty(), it.id, null) }
+            detail = null
+            draft = ""
+            pending = emptyList()
+            canConfirm = false
+            scrollKey++
+            loadDraft()
+        } else if (selectedHarness != null) {
+            saveDraft()
+            generation++
+            selectedHarness = null
+            target = null
+            detail = null
+            draft = ""
+            pending = emptyList()
+        } else if (selectedHost != null) {
+            resetSelection()
+        }
+    }
+
+    fun editDraft(value: String) {
+        draft = value
+        scheduleDraftSave()
+    }
+
+    fun confirmReadback() {
+        val host = selectedHost ?: return
+        if (!unknown || !canConfirm) return
+        uncertain.remove(host.key)
+        unknown = false
+        canConfirm = false
+        viewModelScope.launch(Dispatchers.IO) { repo.removeUiState(uncertainKey(host.key)) }
+        status = "电脑最新状态已核对，不确定提示已清除。"
+    }
+
+    fun requestReadback() {
+        if (!unknown || loading || connection == null) return
+        canConfirm = false
+        refresh()
+    }
+
+    fun refresh() {
+        if (target?.thread != null) refreshThread()
+        listThreads()
+        listPending()
+    }
+
+    fun older() {
+        val active = target ?: return
+        val selected = detail ?: return
+        val hostConnection = connection ?: return
+        val caps = capabilities ?: return
+        val run = generation
+        loading = true
+        viewModelScope.launch {
+            try {
+                val snapshot = withContext(Dispatchers.IO) {
+                    cache(active.host).older(active.harness, active.thread.orEmpty(),
+                        selected.snapshot as? JsonValue.Object, caps.legacyStudio,
+                        windowed = !caps.legacyStudio || "readThreadWindow" in selectedHarness?.capabilities.orEmpty(),
+                    ) { query -> hostConnection.invoke(LinkInvokeMethod.readThread, query) }
+                }
+                if (run == generation && hostConnection === connection) {
+                    detail = CanonicalThread.decode(snapshot)
+                    canConfirm = true
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (run == generation) status = "读取更早的对话失败，请稍后重试。"
+            } finally {
+                if (run == generation) loading = false
+            }
+        }
+    }
+
+    fun item(turnId: String, itemId: String, callback: (JsonValue) -> Unit) {
+        val active = target ?: return
+        val hostConnection = connection ?: return
+        val run = generation
+        viewModelScope.launch {
+            try {
+                val value = withContext(Dispatchers.IO) {
+                    hostConnection.invoke(LinkInvokeMethod.readThreadItem, obj(
+                        "harnessId" to active.harness.takeUnless { hostConnection.capabilities.legacyStudio }?.let(::str),
+                        "threadId" to active.thread?.let(::str), "turnId" to str(turnId), "itemId" to str(itemId),
+                    ))
+                }
+                if (run == generation) callback(value)
+            } catch (_: Exception) {
+                if (run == generation) status = "读取完整过程失败。"
+            }
+        }
+    }
+
+    internal fun send(attachments: List<PhoneAttachment>, choice: ComposerChoice, onSent: () -> Unit = {}) {
+        val active = target ?: return
+        val harness = selectedHarness ?: return
+        val hostConnection = connection ?: return
+        val message = draft.trim()
+        if (!canWrite || message.isEmpty() && attachments.isEmpty()) return
+        val run = generation
+        val snapshot = detail
+        val turn = activeTurn(snapshot)
+        val method = if (turn != null && active.thread != null && harness.supports(LinkInvokeMethod.steerTurn, snapshot)) {
+            LinkInvokeMethod.steerTurn
+        } else LinkInvokeMethod.startTurn
+        if (!harness.supports(method, snapshot.takeIf { method == LinkInvokeMethod.steerTurn })) {
+            status = "这个 Harness 暂不支持发送或插话。"
+            return
+        }
+        mutate(
+            method, active, run,
+            prepare = {
+                if (attachments.isEmpty()) null else hostConnection.uploadAttachments(
+                    harness.id,
+                    active.thread,
+                    snapshot?.snapshot?.get("cwd")?.string ?: hostConnection.cwd,
+                    attachments,
+                )
+            },
+            onSuccess = {
+            if (run == generation) {
+                draft = ""
+                saveDraft()
+                onSent()
+            }
+        }) { requestId, uploaded ->
+            val fields = linkedMapOf<String, JsonValue>()
+            if (!hostConnection.capabilities.legacyStudio) fields["harnessId"] = str(harness.id)
+            active.thread?.let { fields["threadId"] = str(it) }
+            if (message.isNotEmpty()) fields["prompt"] = str(message)
+            uploaded?.let { fields["attachments"] = it }
+            choice.model?.let { fields["model"] = str(it) }
+            choice.effort?.let { fields["reasoningEffort"] = str(it) }
+            if (method == LinkInvokeMethod.steerTurn && turn != null) fields["expectedTurnId"] = str(turn)
+            hostConnection.invoke(method, JsonValue.Object(fields), requestId)
+        }
+    }
+
+    fun stop() {
+        val active = target ?: return
+        val thread = detail ?: return
+        val harness = selectedHarness ?: return
+        val turn = activeTurn(thread) ?: return
+        val hostConnection = connection ?: return
+        if (!canWrite || !harness.supports(LinkInvokeMethod.interruptTurn, thread)) return
+        mutate(LinkInvokeMethod.interruptTurn, active, generation, onSuccess = { status = "已请求电脑停止当前轮次。" }) { requestId, _ ->
+            hostConnection.invoke(LinkInvokeMethod.interruptTurn, payload(active, thread.canonicalThreadId,
+                "turnId" to str(turn)), requestId)
+        }
+    }
+
+    fun rename(name: String) {
+        val active = target ?: return
+        val thread = detail ?: return
+        val harness = selectedHarness ?: return
+        val hostConnection = connection ?: return
+        if (!canWrite || !harness.supports(LinkInvokeMethod.renameThread, thread)) return
+        mutate(LinkInvokeMethod.renameThread, active, generation, onSuccess = { status = "对话名称已更新。" }) { requestId, _ ->
+            hostConnection.invoke(LinkInvokeMethod.renameThread, payload(active, thread.canonicalThreadId,
+                "name" to str(name)), requestId)
+        }
+    }
+
+    fun archive() {
+        val active = target ?: return
+        val thread = detail ?: return
+        val harness = selectedHarness ?: return
+        val hostConnection = connection ?: return
+        if (!canWrite || !harness.supports(LinkInvokeMethod.setArchived, thread)) return
+        mutate(LinkInvokeMethod.setArchived, active, generation, onSuccess = {
+            target = Target(active.host, active.harness, null)
+            detail = null
+            listThreads()
+        }) { requestId, _ ->
+            hostConnection.invoke(LinkInvokeMethod.setArchived, payload(active, thread.canonicalThreadId,
+                "archived" to JsonValue.Bool(true), "confirmed" to JsonValue.Bool(true)), requestId)
+        }
+    }
+
+    fun handoff() {
+        val active = target ?: return
+        val source = detail ?: return
+        val cli = harnesses.singleOrNull { it.id == "antigravity-cli" } ?: return
+        val hostConnection = connection ?: return
+        if (!canWrite || !cli.online || !cli.writable || draft.isBlank()) {
+            status = "请连接可写的 Antigravity CLI 并填写接力说明。"
+            return
+        }
+        val text = draft.trim()
+        val delegated = active.copy(harness = cli.id, thread = null)
+        mutate(LinkInvokeMethod.startTurn, delegated, generation, onSuccess = {
+            draft = ""
+            saveDraft()
+            newConversation(cli)
+        }) { requestId, _ ->
+            val input = obj("harnessId" to str(cli.id), "prompt" to str(text),
+                "handoffFrom" to obj("threadId" to str(source.canonicalThreadId), "harnessId" to str(source.harnessId)))
+            hostConnection.invoke(LinkInvokeMethod.startTurn, input, requestId)
+        }
+    }
+
+    internal fun answer(reply: ApprovalReply) {
+        val active = target ?: return
+        val thread = detail ?: return
+        val harness = selectedHarness ?: return
+        val hostConnection = connection ?: return
+        if (!canWrite || !harness.supports(LinkInvokeMethod.respondToServerRequest, thread) ||
+            !reply.matches(active.host, thread, pending)) {
+            status = "此 Harness 不支持处理该请求。"
+            return
+        }
+        val current = pending.singleOrNull { sameRequest(it, reply.request) } ?: return
+        mutate(LinkInvokeMethod.respondToServerRequest, active, generation, prepare = {
+            val latest = hostConnection.invoke(LinkInvokeMethod.listPendingServerRequests,
+                obj("harnessId" to active.harness.takeUnless { hostConnection.capabilities.legacyStudio }?.let(::str)))
+            val fresh = arrayValues(latest).singleOrNull { sameRequest(it, current) }
+                ?: throw IllegalStateException("Request was already handled")
+            require(fresh["params"] == current["params"] && fresh["method"] == current["method"])
+            JsonValue.Bool(true)
+        }, onSuccess = { listPending(); refreshThread() }) { requestId, _ ->
+            hostConnection.invoke(LinkInvokeMethod.respondToServerRequest, reply.payload, requestId)
+        }
+    }
+
+    fun selectNewTarget(harness: Harness) = newConversation(harness)
+
+    private fun connect(host: HostRef) {
+        val run = generation
+        loading = true
+        status = "正在连接 " + host.name + "…"
+        connections[host.key]?.let { old ->
+            if (old.capabilities.harnesses.isNotEmpty()) {
+                install(host, old, run)
+                return
+            }
+        }
+        viewModelScope.launch {
+            try {
+                val active = withContext(Dispatchers.IO) { repo.connect(host.key) }
+                if (run != generation || selectedHost?.key != host.key) {
+                    active.close()
+                    return@launch
+                }
+                connections[host.key] = active
+                install(host, active, run)
+                startReader(host, active)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (run == generation) {
+                    loading = false
+                    connection = null
+                    status = "无法连接 " + host.name + "，请确认电脑在线。"
+                }
+            }
+        }
+    }
+
+    private fun install(host: HostRef, active: HostConnection, run: Long) {
+        connection = active
+        capabilities = active.capabilities
+        harnesses = active.capabilities.harnesses
+        caches[host.key] = repo.threadCache.owner(host.key)
+        unknown = isUncertain(host.key)
+        status = "已连接 " + active.capabilities.name
+        loading = false
+        viewModelScope.launch {
+            val directory = withContext(Dispatchers.IO) { cache(host.key).directory() }
+            if (run == generation && directory != null) threads = CanonicalDirectory.decode(directory)
+            listThreads()
+            listPending()
+        }
+    }
+
+    private fun listThreads() {
+        val active = connection ?: return
+        val host = selectedHost ?: return
+        val harness = selectedHarness
+        val run = generation
+        loading = true
+        viewModelScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    active.invoke(LinkInvokeMethod.listThreads, obj(
+                        "harnessId" to harness?.id?.takeUnless { active.capabilities.legacyStudio }?.let(::str),
+                        "limit" to num(100),
+                    ))
+                }
+                if (run != generation || active !== connection) return@launch
+                withContext(Dispatchers.IO) { cache(host.key).saveDirectory(result) }
+                threads = CanonicalDirectory.decode(result).filter { harness == null || it.harnessId == harness.id }
+                loading = false
+                if (unknown && target?.thread == null) canConfirm = true
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (run == generation) {
+                    loading = false
+                    status = "读取电脑对话列表失败。"
+                }
+            }
+        }
+    }
+
+    private fun refreshThread() {
+        val activeTarget = target ?: return
+        val threadId = activeTarget.thread ?: return
+        val active = connection ?: return
+        val caps = capabilities ?: return
+        val run = generation
+        loading = true
+        viewModelScope.launch {
+            try {
+                val snapshot = withContext(Dispatchers.IO) {
+                    val previous = cache(activeTarget.host).thread(activeTarget.harness, threadId)
+                    cache(activeTarget.host).refresh(
+                        activeTarget.harness, threadId, previous, caps.legacyStudio,
+                        windowed = !caps.legacyStudio || "readThreadWindow" in selectedHarness?.capabilities.orEmpty(),
+                    ) { query -> active.invoke(LinkInvokeMethod.readThread, query) }
+                }
+                if (run != generation || active !== connection) return@launch
+                detail = CanonicalThread.decode(snapshot)
+                canConfirm = true
+                unknown = isUncertain(activeTarget.host)
+                loading = false
+                listPending()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (run == generation) {
+                    loading = false
+                    status = "读取电脑对话失败。"
+                }
+            }
+        }
+    }
+
+    private fun listPending() {
+        val active = connection ?: return
+        val harness = selectedHarness ?: return
+        val run = generation
+        viewModelScope.launch {
+            try {
+                val response = withContext(Dispatchers.IO) {
+                    active.invoke(LinkInvokeMethod.listPendingServerRequests, obj(
+                        "harnessId" to harness.id.takeUnless { active.capabilities.legacyStudio }?.let(::str),
+                    ))
+                }
+                if (run != generation || active !== connection) return@launch
+                pending = arrayValues(response).filter {
+                    (it["harnessId"]?.string ?: if (active.capabilities.legacyStudio) "codex" else "") == harness.id &&
+                        (target?.thread == null || it["params"]?.get("threadId")?.string == target?.thread)
+                }
+            } catch (_: Exception) {
+                if (run == generation) status = "读取电脑待处理请求失败。"
+            }
+        }
+    }
+
+    private fun loadCachedThread(host: String, harness: String, thread: String, run: Long) {
+        viewModelScope.launch {
+            val cached = withContext(Dispatchers.IO) { cache(host).thread(harness, thread) }
+            if (run == generation && detail == null && cached != null) {
+                detail = runCatching { CanonicalThread.decode(cached) }.getOrNull()
+            }
+        }
+    }
+
+    private fun startReader(host: HostRef, active: HostConnection) {
+        readers.remove(host.key)?.cancel()
+        readers[host.key] = viewModelScope.launch(Dispatchers.IO) {
+            while (connections[host.key] === active) {
+                try {
+                    active.consumeEvents { event ->
+                        viewModelScope.launch {
+                            if (connections[host.key] !== active) return@launch
+                            val current = target
+                            if (current?.host == host.key &&
+                                (event.params["harnessId"]?.string == null || event.params["harnessId"]?.string == current.harness) &&
+                                (event.threadId == null || event.threadId == current.thread) ||
+                                selectedHost?.key == host.key) scheduleEventRefresh()
+                        }
+                    }
+                    if (connections[host.key] === active) delay(250)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    if (connections[host.key] !== active) return@launch
+                    if (selectedHost?.key == host.key) status = "连接中断，正在恢复安全通道…"
+                    try {
+                        delay(1_000)
+                        val replacement = withContext(Dispatchers.IO) { repo.connect(host.key) }
+                        if (connections.replace(host.key, active, replacement)) {
+                            active.close()
+                            if (selectedHost?.key == host.key) {
+                                connection = replacement
+                                capabilities = replacement.capabilities
+                                harnesses = replacement.capabilities.harnesses
+                                status = "安全连接已恢复，正在读取电脑状态…"
+                                listThreads()
+                                refreshThread()
+                                listPending()
+                            }
+                            startReader(host, replacement)
+                            return@launch
+                        }
+                        replacement.close()
+                        return@launch
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        if (connections[host.key] === active && selectedHost?.key == host.key) {
+                            status = "电脑连接中断。请刷新状态后重试。"
+                        }
+                        return@launch
+                    }
+                }
+            }
+        }
+    }
+
+    private fun scheduleEventRefresh() {
+        eventRefresh?.cancel()
+        eventRefresh = viewModelScope.launch {
+            delay(350)
+            listThreads()
+            refreshThread()
+            listPending()
+        }
+    }
+
+    private fun mutate(
+        method: LinkInvokeMethod,
+        owner: Target,
+        run: Long,
+        prepare: () -> JsonValue? = { null },
+        onSuccess: () -> Unit = {},
+        operation: (String, JsonValue?) -> JsonValue,
+    ): Job? {
+        if (busy || unknown) return null
+        val active = connection ?: return null
+        if (connections[owner.host] !== active) return null
+        val host = selectedHost?.takeIf { it.key == owner.host } ?: pairedHosts.singleOrNull { it.key == owner.host } ?: return null
+        val requestId = UUID.randomUUID().toString()
+        val ticket = Uncertain(method.name, requestId, System.currentTimeMillis())
+        busy = true
+        status = null
+        return viewModelScope.launch {
+            var recorded = false
+            try {
+                withContext(Dispatchers.IO) {
+                    val prepared = prepare()
+                    repo.putUiState(uncertainKey(owner.host), obj(
+                        "method" to str(ticket.method), "requestId" to str(ticket.requestId), "createdAt" to num(ticket.at),
+                    ))
+                    uncertain[owner.host] = ticket
+                    recorded = true
+                    operation(requestId, prepared)
+                    repo.removeUiState(uncertainKey(owner.host))
+                    uncertain.remove(owner.host)
+                }
+                if (run == generation) {
+                    unknown = false
+                    canConfirm = false
+                    if (status == null) status = "电脑已确认操作。"
+                    onSuccess()
+                    listThreads()
+                    refreshThread()
+                }
+            } catch (cancelled: CancellationException) {
+                if (recorded) markUncertain(host, ticket)
+                throw cancelled
+            } catch (_: Exception) {
+                if (recorded) {
+                    markUncertain(host, ticket)
+                    if (run == generation) status = "操作结果尚未确认。刷新并核对电脑状态后再清除此提示。"
+                } else if (run == generation) {
+                    status = "尚未提交操作。请确认电脑连接后重试。"
+                }
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    private fun markUncertain(host: HostRef, ticket: Uncertain) {
+        uncertain[host.key] = ticket
+        if (selectedHost?.key == host.key) {
+            unknown = true
+            canConfirm = false
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.putUiState(uncertainKey(host.key), obj(
+                "method" to str(ticket.method), "requestId" to str(ticket.requestId), "createdAt" to num(ticket.at),
+            ))
+        }
+    }
+
+    private fun loadDraft() {
+        val active = target ?: return
+        val run = generation
+        viewModelScope.launch {
+            val text = withContext(Dispatchers.IO) { repo.uiState(draftKey(active))?.get("text")?.string.orEmpty() }
+            if (run == generation && target == active) draft = text
+        }
+    }
+
+    private fun saveDraft() {
+        val active = target ?: return
+        val text = draft
+        val key = draftKey(active)
+        viewModelScope.launch(Dispatchers.IO) {
+            if (text.isEmpty()) repo.removeUiState(key) else repo.putUiState(key, obj("text" to str(text)))
+        }
+    }
+
+    private fun scheduleDraftSave() {
+        val active = target ?: return
+        val text = draft
+        val key = draftKey(active)
+        draftsSaving[key]?.cancel()
+        draftsSaving[key] = viewModelScope.launch(Dispatchers.IO) {
+            delay(300)
+            if (text.isEmpty()) repo.removeUiState(key) else repo.putUiState(key, obj("text" to str(text)))
+            draftsSaving.remove(key)
+        }
+    }
+
+    private fun payload(active: Target, threadId: String, vararg rest: Pair<String, JsonValue>) =
+        obj("harnessId" to active.harness.takeUnless { capabilities?.legacyStudio == true }?.let(::str),
+            "threadId" to str(threadId), *rest)
+
+    private fun activeTurn(thread: CanonicalThread?): String? {
+        val rows = arrayValues(thread?.snapshot?.get("turns"))
+        val active = rows.lastOrNull {
+            val status = it["status"]
+            status?.string in setOf("inProgress", "running") || status?.get("type")?.string in setOf("inProgress", "running")
+        }
+        return active?.get("id")?.string
+    }
+
+    private fun arrayValues(value: JsonValue?): List<JsonValue> =
+        (value as? JsonValue.Array)?.values ?: (value?.get("data") as? JsonValue.Array)?.values.orEmpty()
+
+    private fun sameRequest(left: JsonValue, right: JsonValue) =
+        left["id"] == right["id"] && left["harnessId"] == right["harnessId"] && left["method"] == right["method"]
+
+    private fun cache(key: String) = caches.computeIfAbsent(key) { repo.threadCache.owner(it) }
+    private fun isUncertain(host: String) = uncertain.containsKey(host)
+    private fun draftKey(owner: Target) = "draft:" + owner.host + "|" + owner.harness + "|" + (owner.thread ?: "@new")
+    private fun uncertainKey(host: String) = "unknown:" + host
+
+    fun scrollIdentity() = scrollKey
+
+    private fun resetSelection() {
+        generation++
+        selectedHost = null
+        selectedHarness = null
+        target = null
+        connection = null
+        capabilities = null
+        harnesses = emptyList()
+        threads = emptyList()
+        detail = null
+        pending = emptyList()
+        draft = ""
+        unknown = false
+        canConfirm = false
+        loading = false
+        status = null
+    }
+
+    override fun onCleared() {
+        readers.values.forEach(Job::cancel)
+        connections.values.forEach(Closeable::close)
+        connections.clear()
+        super.onCleared()
+    }
+}

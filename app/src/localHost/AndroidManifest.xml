@@ -1,0 +1,20 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity
+            android:name="cn.onepersonlab.opl.link.runtime.WorkspaceActivity"
+            android:exported="false"
+            android:label="本机工作区" />
+        <provider
+            android:name="cn.onepersonlab.opl.link.runtime.WorkspaceDocumentsProvider"
+            android:authorities="${applicationId}.workspaces"
+            android:exported="true"
+            android:grantUriPermissions="true"
+            android:permission="android.permission.MANAGE_DOCUMENTS"
+            android:label="OPL Link 工作区">
+            <intent-filter>
+                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+            </intent-filter>
+
+        </provider>
+    </application>
+</manifest>

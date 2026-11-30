@@ -9,19 +9,19 @@
 - **跨端权威在 [`one-person-lab-app`](https://github.com/gaofeng21cn/one-person-lab-app)**：[`app-remote-companion.json`](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion.json)、[`app-remote-companion-wire.json`](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-wire.json)、[`app-remote-companion-internet.json`](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-internet.json)、[`app-remote-companion-extensions.json`](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-extensions.json) 与 [`opl-link-android-plan.md`](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/docs/product/opl-link-android-plan.md) 持有跨端产品、业务 wire、互联网接入及扩展权威。**本仓绝不复制或悄悄改写上述上游合同**。
 - **本仓（`gaofeng21cn/opl-link-android`）职责**：原生 Android 客户端（`Kotlin + Jetpack Compose + Material 3 Adaptive`）、协议与传输实现（`:core:link-protocol`、`:core:link-transport`）、Android Keystore 凭据存储、Phase 2 可选本机节点宿主（`:core:local-runtime` via `LocalHostRuntimeAdapter`）、`DocumentsProvider` + SAF 工作区桥接、平板内置 WebView 桥接，以及 ARM64 AVD 验证夹具。
 - **关联仓库分工**：
-  - `opl-link`：iOS/iPadOS 客户端与 `service/` 一体化 Node Relay/coturn 容器；
+  - `opl-link`：独立多 Harness Host、Web 和 iOS/iPadOS 客户端，以及 `service/` 一体化 Node Relay/coturn 容器；
   - `opl-instance-medopl`：`https://link.medopl.com` 域名、TLS、TURN 与单 writer 部署；
   - `opl-studio`：`/api/link`、桌面授权与 Phase 2 消费的精简 `linux/arm64` headless 产物清单；
   - `one-person-lab`（Framework）：`opl` CLI 核心、Gateway 账号认证（`https://gateway.medopl.com`）。
-- **Phase 2 合同前置门禁**：在写入 Phase 2 本机节点生产代码前，**必须先在 `one-person-lab-app` 新增 Android 本机节点机器合同与安全边界**，且不得削弱既有 iOS `local_ios_runtime: false` 约束。
+- **Phase 2 合同边界**：Android 本机节点机器合同与安全边界已存在于 `one-person-lab-app`。本仓生产实现必须遵循其运行时清单来源与校验、显式启用、应用私有工作区和局部失败降级要求，不得削弱既有 iOS `local_ios_runtime: false` 约束。跨仓合同的变更仍由 `one-person-lab-app` 负责。
 
 ## 核心架构与安全红线
 
 1. **单一 Codex 权威（禁止第二套 Agent Loop）**：
    - 严禁嵌入或引入 DSH JS `session` / `llm` / `agent-loop` 作为本机对话执行器（违背 `app-shell-adapter.json`）。
-   - 无论连接远端电脑还是启用 Phase 2 本机节点，统一经 `/api/link` 对话于 `opl-codex-native` 与官方 `@openai/codex`（`codex app-server`）。
+   - 远程通过 `/api/link` 路由至所选电脑和 Harness。Codex 对话由官方 Codex 执行，Antigravity CLI、Antigravity Desktop（只读）与 DSH 各自持有历史与权限。可选本机 Codex 节点由 Studio 的 `opl-codex-native` 接入官方 `codex app-server`。
 2. **传输与加密对等**：
-   - Release 构建仅接受系统信任证书的 `https://link.medopl.com` 与 `https://gateway.medopl.com`，**拒绝全部 HTTP 重定向**；Debug loopback HTTP 必须有显式编译/运行时开关，绝不放行普通局域网明文 HTTP。
+   - Release 构建仅接受系统信任证书的 `https://link.medopl.com` 与 `https://gateway.medopl.com`。账号换证另允许唯一固定 `POST https://cloud.medopl.com/api/v2/client/service-grant`，通用客户端不放开 Cloud 的其他路径。**拒绝全部 HTTP 重定向**；Debug loopback HTTP 必须有显式编译/运行时开关，绝不放行普通局域网明文 HTTP。
    - 所有跨端业务数据走固定公钥的 `Noise_IK_25519_ChaChaPoly_SHA256`，严格遵循 `DSHF`（17-byte header、48 KiB chunk、4 MiB / 8 inflight / 30s）与 `RTCH`（12-byte header、8 KiB chunk、4 MiB / 8 inflight / 30s）分片。
    - 严格 JSON 解码器在解析前拒绝重复键、无效 UTF-8、超深嵌套与非规范 Base64/Base64URL；每次重试或切路必须建立新的 `connectionId`、Noise 会话与 `epoch`，**严禁复用 nonce**。
 3. **凭据与状态安全**：

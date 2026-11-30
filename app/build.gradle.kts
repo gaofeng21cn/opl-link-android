@@ -6,6 +6,13 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+val signingStore = providers.environmentVariable("OPL_ANDROID_RELEASE_KEYSTORE").orNull?.let(::file)
+val signingPassword = providers.environmentVariable("OPL_ANDROID_RELEASE_STORE_PASSWORD").orNull
+val signingAlias = providers.environmentVariable("OPL_ANDROID_RELEASE_KEY_ALIAS").orNull
+val signingKeyPassword = providers.environmentVariable("OPL_ANDROID_RELEASE_KEY_PASSWORD").orNull
+val releaseSigningReady = signingStore?.isFile == true && !signingPassword.isNullOrEmpty() &&
+    !signingAlias.isNullOrEmpty() && !signingKeyPassword.isNullOrEmpty()
+
 android {
     namespace = "cn.onepersonlab.opl.link"
     compileSdk = 35
@@ -15,8 +22,20 @@ android {
         minSdk = 29
         targetSdk = 35
         versionCode = 1
-        versionName = "0.1.0"
+        versionName = "0.2.0"
         ndk.abiFilters += "arm64-v8a"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        if (releaseSigningReady) {
+            create("release") {
+                storeFile = signingStore
+                storePassword = signingPassword
+                keyAlias = signingAlias
+                keyPassword = signingKeyPassword
+            }
+        }
     }
 
     flavorDimensions += "distribution"
@@ -28,6 +47,12 @@ android {
         create("localHost") {
             dimension = "distribution"
             buildConfigField("boolean", "LOCAL_HOST_ENABLED", "true")
+        }
+    }
+
+    buildTypes {
+        getByName("release") {
+            if (releaseSigningReady) signingConfig = signingConfigs.getByName("release")
         }
     }
 
@@ -48,6 +73,16 @@ kotlin {
 
 dependencies {
     implementation(project(":feature:companion-ui"))
+    "baseImplementation"(project(":core:link-transport"))
+    "localHostImplementation"(project(":core:link-transport"))
     implementation(libs.androidx.activity.compose)
+    implementation("androidx.core:core-ktx:1.13.1")
+    androidTestImplementation(libs.androidx.test.ext.junit)
     "localHostImplementation"(project(":core:local-runtime"))
+    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+    androidTestImplementation(libs.androidx.test.core)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.rules)
+    androidTestImplementation("io.github.webrtc-sdk:android:150.7871.09")
+    debugImplementation("androidx.compose.ui:ui-test-manifest:1.7.0")
 }

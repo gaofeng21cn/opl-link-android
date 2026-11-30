@@ -28,7 +28,7 @@ jobs:
         env:
           OPL_NOISE_NODE_MODULE_ROOT: ${{ runner.temp }}/opl-clatter-interop
         run: ./gradlew :core:link-protocol:test
-      - name: Compile Android debug flavors
+      - name: Build and check arm64 debug APKs
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           export ANDROID_HOME="$SDK_ROOT"
@@ -37,4 +37,6 @@ jobs:
             yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
             "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platforms;android-35" "build-tools;35.0.0"
           fi
-          ./gradlew :app:compileBaseDebugKotlin :app:compileLocalHostDebugKotlin
+          ./gradlew :app:assembleBaseDebug :app:assembleLocalHostDebug
+          ./scripts/android/check-apk.sh app/build/outputs/apk/base/debug/app-base-debug.apk
+          ./scripts/android/check-apk.sh app/build/outputs/apk/localHost/debug/app-localHost-debug.apk

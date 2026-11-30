@@ -88,9 +88,9 @@ class LinkWireTest {
     }
 
     @Test
-    fun invokeDecodingUsesExactlyThirteenMethodsAndTurnAcceptsOnlyUploadReferences() {
+    fun invokeDecodingUsesOnlyContractMethodsAndTurnAcceptsOnlyUploadReferences() {
         val allowed = listOf(
-            "listThreads", "readThread", "startTurn", "steerTurn", "interruptTurn", "listPendingServerRequests",
+            "listThreads", "readThread", "readThreadItem", "startTurn", "steerTurn", "interruptTurn", "listPendingServerRequests",
             "respondToServerRequest", "readCodexModels", "listThreadWorkspace", "readThreadWorkspaceFile",
             "readThreadWorkspaceGit", "renameThread", "setArchived",
         )
@@ -162,18 +162,24 @@ class LinkWireTest {
         val create = UploadPlanner.createRequest(uploadId, "thread", null, "file.txt", "text/plain", 1, "a".repeat(64))
         assertEquals("thread", create["threadId"]?.string)
         assertNull(create["cwd"])
+        val workspaceCreate = UploadPlanner.createRequest(uploadId, null, "/workspace", "file.txt", "text/plain", 1, "a".repeat(64))
+        assertEquals("/workspace", workspaceCreate["cwd"]?.string)
+        assertNull(workspaceCreate["threadId"])
         assertThrows(WireException::class.java) {
             UploadPlanner.createRequest(uploadId, "thread", "/workspace", "file", "text/plain", 1, "a".repeat(64))
         }
         assertThrows(WireException::class.java) {
             UploadPlanner.createRequest(uploadId, "thread", null, "../file", "text/plain", 1, "a".repeat(64))
         }
-        val reply = """{"id":"$uploadId","size":1,"receivedBytes":1,"status":"ready","expiresAt":"2026-11-29T00:10:00.000Z"}"""
+        val uploading = """{"id":"$uploadId","size":1,"receivedBytes":0,"status":"uploading","expiresAt":"2026-11-29T00:10:00.000Z"}"""
+        assertEquals(uploadId, UploadPlanner.validateReceipt(json(uploading), 1, 0, now, uploadId))
+        val reply = """{"id":"$uploadId","size":1,"receivedBytes":1,"status":"complete","expiresAt":"2026-11-29T00:10:00.000Z"}"""
         assertEquals(uploadId, UploadPlanner.validateReceipt(json(reply), 1, 1, now, uploadId))
-        for (bad in listOf(reply.replace("ready", "uploading"), reply.replace("00:10", "00:11"),
+        for (bad in listOf(reply.replace("complete", "uploading"), reply.replace("00:10", "00:11"),
             reply.replace("00:10", "00:00"), reply.replace("\"receivedBytes\":1", "\"receivedBytes\":0"))) {
             assertThrows(WireException::class.java) { UploadPlanner.validateReceipt(json(bad), 1, 1, now) }
         }
+        assertThrows(WireException::class.java) { UploadPlanner.validateReceipt(json(uploading.replace("uploading", "complete")), 1, 0, now) }
     }
 
     @Test

@@ -80,7 +80,8 @@ object UploadPlanner {
         wireCheck(expectedId == null || id == expectedId)
         wireCheck(RemoteWire.integer(value["size"]) == expectedSize.toLong())
         wireCheck(RemoteWire.integer(value["receivedBytes"]) == expectedOffset.toLong())
-        if (expectedOffset == expectedSize) wireCheck(value["status"]?.string == "ready")
+        val expectedStatus = if (expectedOffset == expectedSize) "complete" else "uploading"
+        wireCheck(value["status"]?.string == expectedStatus)
         val expiresAt = parseWireInstant(value["expiresAt"]?.string ?: throw WireException("Missing upload expiry"))
         wireCheck(expiresAt > now && expiresAt <= now.plusSeconds(RECEIPT_TTL_SECONDS), "Invalid upload receipt expiry")
         return id

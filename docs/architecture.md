@@ -1,6 +1,6 @@
 # OPL Link Android 架构蓝图
 
-本文档面向后续实施 Agent（如 Codex）定义 `opl-link-android` 的模块化工程边界、完整跨端协议规范、密钥与生命周期设计，以及 Phase 2 本机 `OPL Studio / Codex` 运行时宿主的精确架构。
+本文档定义 `opl-link-android` 的模块边界、跨端协议、凭据与会话生命周期。Android 产品主线是通用多 Harness 远程伴侣，电脑端可使用独立 OPL Link Host 或 OPL App 内置 Host。Android 本机 Codex 与平板 Studio 属于需单独通过上游合同和 AVD 运行时资格的可选能力。
 
 跨端机器合同权威位于 `one-person-lab-app`：[`app-remote-companion.json`](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion.json)、[`app-remote-companion-wire.json`](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-wire.json)、[`app-remote-companion-internet.json`](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-internet.json) 与 [`app-remote-companion-extensions.json`](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-extensions.json)。本地蓝图清单见 [`contracts/android-blueprint.json`](../contracts/android-blueprint.json)。
 
@@ -15,7 +15,7 @@ flowchart TB
     App["app (base / localHost flavors, AndroidManifest, DI, MainActivity)"]
     UI["feature:companion-ui (Compose + M3 Adaptive, Markdown, QR, Tablet WebView)"]
     Transport["core:link-transport (WSS, WebRTC DataChannel, Noise_IK, Keystore, Gateway)"]
-    LocalRuntime["core:local-runtime (Phase 2 only: LocalHostRuntimeAdapter, PRoot, DNS, FGS, DocumentsProvider)"]
+    LocalRuntime["core:local-runtime (optional localHost qualification: runtime adapter, DNS, FGS, DocumentsProvider)"]
     Protocol["core:link-protocol (Pure Kotlin JVM: Wire v2, Strict JSON, RTCH/DSHF, Projections)"]
 
     App --> UI
@@ -43,7 +43,7 @@ flowchart TB
 - 主 ABI：`arm64-v8a`（所有打包 `.so` 必须通过 **16KB 内存页对齐**校验）
 - Product Flavors（`distribution` 维度）：
   - `base`：Phase 1 首发，不含 `libproot.so` 与动态二进制下载器，满足 Google Play 与主流商店合规基线；
-  - `localHost`：Phase 2 侧载增强，打包 `jniLibs/arm64-v8a/libproot.so` 与 `LocalHostRuntimeAdapter` 实现。
+  - `localHost`：可选侧载资格轨道，只有本机节点合同、可信运行时 manifest、Phase 0 Go 与 AVD 资格均通过后才允许启用；当前存在该构建变体不代表本机执行器已验收。
 
 ---
 
@@ -54,11 +54,12 @@ flowchart TB
 - 固定默认服务原点（Release 不可由前端配置修改，且拒绝全部 HTTP 重定向）：
   - OPL Gateway：`https://gateway.medopl.com`
   - OPL Link Relay：`https://link.medopl.com`（控制信道 `WSS /ws/v1/connect`，带 `X-OPL-Account` 路由提示头）
+- 账号发现换证仅允许额外的固定请求 `POST https://cloud.medopl.com/api/v2/client/service-grant`。它只把 Gateway access token 换为 `link_relay` 的 `device:enroll` grant；Android 只将 grant 交给 Relay。Cloud 不开放其他客户端业务路由或重定向。
 - Debug loopback 例外：仅允许显式开关打开 `http://127.0.0.1:<port>` 用于本地/AVD 联调与 Phase 2 本机节点，**绝不放行普通局域网明文 HTTP**。
 
 **Relay & 账号发现路由（`opl_link_internet.v1`）**：
-- `GET /api/v1/link/account/hosts`（`gateway_account_access_token`）-> `{ accountScope, items: [{ deviceId, name, identityKey, online, lastSeenAt }] }`
-- `POST /api/v1/link/account/enroll`（`gateway_account_access_token`，body：`{ hostDeviceId, device }`）-> `{ serverUrl, accountScope, hostDeviceId, ...credentials }`
+- `GET /api/v1/link/account/hosts`（Relay service grant）-> `{ accountScope, items: [{ deviceId, name, identityKey, online, lastSeenAt }] }`
+- `POST /api/v1/link/account/enroll`（Relay service grant，body：`{ hostDeviceId, device }`）-> `{ serverUrl, accountScope, hostDeviceId, ...credentials }`
 - `POST /api/v1/link/enroll`（备用扫码，`X-OPL-Account` header，body：`enrollmentToken + device`）
 - `POST /api/v1/auth/refresh`（`X-OPL-Account` header）
 - `DELETE /api/v1/link/account/session/:clientId`（账号退出时停用授权并作废传输凭据）
@@ -76,7 +77,7 @@ flowchart TB
   - `GET /api/link/bootstrap`、`POST /api/link/invoke`、`GET /api/link/events`（SSE）、`POST /api/link/disconnect`
   - `POST /api/link/uploads`、`PUT /api/link/uploads/:id`、`GET /api/link/uploads/:id`、`DELETE /api/link/uploads/:id`
   - `GET /api/link/download`（带 `threadId, relativePath, offset, length` 分段下载，首片后必带 `If-Match`，文件变更返回 `412` 并删 `.part`）
-- **`POST /api/link/invoke` 严格 13 方法闭集白名单**：
+- **`POST /api/link/invoke` 严格方法闭集白名单**：
   1. `listThreads`
   2. `readThread`
   3. `startTurn`
@@ -90,6 +91,9 @@ flowchart TB
   11. `readThreadWorkspaceGit`
   12. `renameThread`
   13. `setArchived`
+  14. `readThreadItem`（按需读取指定 Harness 的单个过程项）
+- `/bootstrap.harnesses` 是独立 Host 的在线能力权威。线程目录和操作均按 `hostDeviceId + harnessId + canonicalThreadId` 路由，不能仅按 `threadId` 全局合并。显示和提交操作必须遵循 Harness 的 `capabilities`、`online`、`mode` 及线程 `readOnly` 属性。Antigravity Desktop 只读，获准时由独立 Antigravity CLI 接力开启新会话。旧 Studio Host 可回退到顶层能力声明。
+- 移动性能增量兼容项：按需启用 `readThreadSlim`、`readThreadWindow` 与 `gzipResponse` 能力；读取最近窗口、分页读取旧轮次、按 revision 条件刷新，用户点开截断过程项时调用 `readThreadItem` 读取完整项目。Keystore 加密的只读缓存以 `serverOrigin | accountScope | hostDeviceId | harnessId | canonicalThreadId` 隔离；服务端实时快照仍是写入、审批和未确认操作的唯一权威。
 
 ### 2.3 自动选路、分片与严格解码指标（数值不得漂移）
 
@@ -100,7 +104,7 @@ flowchart TB
 | **Noise_IK 通道** | `Noise_IK_25519_ChaChaPoly_SHA256`；Prologue 严格遵循 DSH Remote v1 绑定 `connectionId`、`hostDeviceId`、`clientDeviceId`（见 [`fixtures/protocol/noise-ik.json`](../fixtures/protocol/noise-ik.json)）；`65,535 B` 帧上限；`DSHF` 分片 `17-byte` header、`48 KiB`（`49,152 B`）chunk、`4 MiB`（`4,194,304 B`）上限 / `8` 并行 / `30s`；单连接发送严格串行，失败立即关闭绝不复用 nonce |
 | **控制 WSS 保活** | DataChannel 期间保持控制 WSS 在线；超过 `75s` 无控制帧或连接关闭立即销毁当前会话并按新 epoch 重连 |
 | **严格 JSON 解析** | 解码前拒绝重复 JSON key、非法 UTF-8、超深嵌套、非规范 Base64 / Base64URL；Relay counter 必须严格递增为安全整数 |
-| **附件上传与下载** | 每条消息最多 `5` 个附件，单个最大 `10 MiB`；托管路径单次追加 `128 KiB`（`131,072 B`），序列化 JSON 不额外转义 `/`，整体编码请求不超过 `256 KiB`（`262,144 B`）以适应 30s RPC 预算；直接 HTTP 单片 `512 KiB`（`524,288 B`）；下载最大 `256 MiB`（`268,435,456 B`），单块 `512 KiB` |
+| **附件上传与下载** | 每条消息最多 `5` 个附件，单个最大 `10 MiB`；上传 receipt 按设备与 thread/workspace 精确绑定，thread 与 `cwd` scope 二选一；校验 `uploading` 与最终 `complete` 状态、偏移及尺寸；托管路径单次追加 `128 KiB`（`131,072 B`），序列化 JSON 不额外转义 `/`，整体编码请求不超过 `256 KiB`（`262,144 B`）以适应 30s RPC 预算；直接 HTTP 单片 `512 KiB`（`524,288 B`）；下载最大 `256 MiB`（`268,435,456 B`），单块 `512 KiB` |
 | **SSE 与事件同步** | `15s` 心跳、`20s` 读空闲、`64 MiB`（`67,108,864 B`）流上限后重开；新连接收到 `host/ready` 并回读目录/当前线程/待处理请求前禁止写入；无游标文本增量以 `350 ms` 合并触发 canonical 重读，绝不直接向恢复快照追加 delta |
 | **路径证据统计** | 仅从实际成功的 `selected/nominated ICE candidate pair`（host/private -> `lan`，公网直连 -> `p2p`，含 relay 候选 -> `turn`）或确认的 `relay` 帧累计加密业务字节数；日志绝不输出 IP、SDP、candidate ID 或凭据 |
 
@@ -118,14 +122,16 @@ flowchart TB
 
 ---
 
-## 4. Phase 2 本机节点架构（`:core:local-runtime`）
+## 4. 可选 Android 本机节点架构（`:core:local-runtime`）
+
+Android 本机节点合同已由 `one-person-lab-app` 持有。本机节点默认关闭，生产启用至少要求可信分发提供并通过校验的 `opl_studio_android_runtime.v1` manifest、manifest 与产物 SHA-256 一致、完整 Phase 0 Go 回执，以及通过 AVD 资格验收的 `localHost` 构建。当前 API 35 AVD 已验证 PRoot guest 内 Node v26.13.1 版本及 HTTPS 可达性，Studio、Codex 完整运行与 Doze 探针仍未完成，完整 Go 探针尚未完成。`DocumentsProvider` 私有工作区读写、目录选择器与符号链接隔离已通过 API 35 ARM64 AVD 验证。
 
 ```mermaid
 flowchart LR
     UI["Compose UI / Tablet WebView"]
     Manager["LocalHostManager (lifecycle, health, disk quota)"]
     Adapter["LocalHostRuntimeAdapter (interface)"]
-    PRoot["PRootRuntimeAdapter (jniLibs/libproot.so + ARM64 rootfs)"]
+    PRoot["Candidate PRootRuntimeAdapter (trusted ARM64 runtime payload)"]
     FGS["LocalHostForegroundService (onTimeout + child monitor)"]
     DNS["LinkProperties DNS -> /etc/resolv.conf"]
     Studio["opl-studio headless (127.0.0.1 + per-boot token)"]
@@ -147,7 +153,7 @@ flowchart LR
 
 1. **`LocalHostRuntimeAdapter` 抽象边界**：
    - 定义 `install(manifest)`、`verify()`、`start(config)`、`stop()`、`health()`、`uninstall()` 标准接口；
-   - Phase 2 默认实现为 `PRootRuntimeAdapter`（对齐 `opl-studio` 的 `node:26-bookworm-slim` ARM64 基线）；未来 Android 15/16+ AVF（Linux Terminal 硬件虚拟化）具备发行条件时可直接实现 `AvfRuntimeAdapter` 无缝替换。
+   - PRoot 是当前验证的候选运行时路径，不是已获准的生产默认实现。先完成可信 manifest 与产物验证，再通过 Studio 健康检查、Codex 联网与文件操作、`opld` 通信、Doze 恢复等 Phase 0 探针，才可形成 Go 结论并纳入合格构建。
 2. **回环安全隔离**：
    - 本机 `opl-studio` headless 必须绑定 `127.0.0.1:<ephemeral-or-guarded-port>`（严禁监听 `0.0.0.0`）；
    - 每次拉起由客户端生成一次性 CSPRNG token 注入环境，仅允许同一 App 进程内的 `LocalHostClient` 与受控平板 WebView 携带访问，避免手机同机其他 App 越权调用本地 Codex。

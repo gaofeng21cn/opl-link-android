@@ -77,7 +77,13 @@ assert.equal(blueprint.evidence_boundary?.emulator_proves_physical_device, false
 assert.equal(blueprint.build_flavors?.base?.proot_bundled, false, 'base store-compliant flavor must not bundle PRoot');
 assert.equal(blueprint.protocol_pin?.single_codex_authority, true);
 assert.equal(blueprint.protocol_pin?.dsh_agent_loop_allowed, false);
-assert.equal(blueprint.protocol_pin?.allowed_methods?.length, 13);
+assert.equal(blueprint.local_host_runtime_admission?.manifest_schema, 'opl_studio_android_runtime.v1');
+assert.equal(blueprint.local_host_runtime_admission?.co_shipped_manifest_sha256_is_release_authentication, false);
+assert.ok(blueprint.local_host_runtime_admission?.production_activation_requires?.includes('independent_manifest_provenance_or_signature'));
+const invokeSource = await readFile(path.join(root, 'core/link-protocol/src/main/kotlin/cn/onepersonlab/opl/link/protocol/LinkWire.kt'), 'utf8');
+const entries = invokeSource.split('enum class LinkInvokeMethod')[1].split('{')[1].split(';')[0];
+assert.deepEqual([...entries.matchAll(/^\s*(\w+)(?:\(true\))?[,\s]*$/gm)].map(match => match[1]), blueprint.protocol_pin.allowed_methods);
+assert.equal(blueprint.protocol_pin.remote_execution_owner, 'selected_host_and_harness');
 assert.equal(blueprint.workspace_storage?.raw_sdcard_codex_execution_allowed, false);
 
 const protocolSource = path.join(root, 'core/link-protocol/src');

@@ -1,0 +1,233 @@
+package cn.onepersonlab.opl.link.ui
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import cn.onepersonlab.opl.link.protocol.CanonicalThread
+import cn.onepersonlab.opl.link.protocol.JsonValue
+
+private const val commandApproval = "item/commandExecution/requestApproval"
+private const val fileApproval = "item/fileChange/requestApproval"
+private const val questionRequest = "item/tool/requestUserInput"
+
+/** Carries the original owner scope so callers can revalidate it before dispatch. */
+internal data class ApprovalReply(
+    val hostKey: String,
+    val harnessId: String,
+    val threadId: String,
+    val request: JsonValue,
+    val payload: JsonValue.Object,
+)
+
+/** A response can only follow a fresh pending-list read for the same owner. */
+internal fun ApprovalReply.matches(
+    connectedHostKey: String,
+    currentThread: CanonicalThread,
+    pending: List<JsonValue>,
+): Boolean {
+    if (connectedHostKey != hostKey || currentThread.canonicalThreadId != threadId ||
+        currentThread.harnessId != harnessId || currentThread.readOnly) return false
+
+    val originalId = request["id"] ?: return false
+    if (originalId !is JsonValue.StringValue && originalId !is JsonValue.Number) return false
+    return pending.any { candidate ->
+        candidate["id"] == originalId &&
+            candidate["method"] == request["method"] &&
+            (candidate["harnessId"]?.string ?: "codex") == harnessId &&
+            candidate["params"] == request["params"] &&
+            candidate["params"]?.get("threadId")?.string == threadId
+    }
+}
+
+internal fun approvalPayload(request: JsonValue, harnessId: String, result: JsonValue.Object): JsonValue.Object {
+    val id = request["id"] ?: throw IllegalArgumentException("缺少审批请求 ID")
+    require(id is JsonValue.StringValue || id is JsonValue.Number) { "审批请求 ID 类型无效" }
+    require(request["harnessId"]?.string == null || request["harnessId"]?.string == harnessId) {
+        "请求所属 Harness 已变化"
+    }
+    return JsonValue.Object(buildMap {
+        put("id", id)
+        if (harnessId != "codex" || request["harnessId"] != null) put("harnessId", JsonValue.StringValue(harnessId))
+        put("response", JsonValue.Object(mapOf("result" to result)))
+    })
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ApprovalPanel(
+    hostKey: String,
+    request: JsonValue,
+    thread: CanonicalThread,
+    enabled: Boolean,
+    submit: (ApprovalReply) -> Unit,
+    dismiss: () -> Unit,
+) {
+    val params = request["params"] ?: JsonValue.Null
+    val method = request["method"]?.string
+    val belongsToThread = params["threadId"]?.string == thread.canonicalThreadId &&
+        (request["harnessId"]?.string ?: "codex") == thread.harnessId
+    val writable = enabled && belongsToThread && !thread.readOnly && request["id"]?.let {
+        it is JsonValue.StringValue || it is JsonValue.Number
+    } == true
+    fun respond(result: JsonValue.Object) {
+        val harnessId = request["harnessId"]?.string ?: thread.harnessId
+        val payload = approvalPayload(request, harnessId, result)
+        submit(ApprovalReply(hostKey, harnessId, thread.canonicalThreadId, request, payload))
+    }
+    ModalBottomSheet(onDismissRequest = dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(
+            Modifier.align(Alignment.CenterHorizontally).widthIn(max = 640.dp).fillMaxWidth()
+                .fillMaxHeight(0.92f).imePadding().padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(thread.title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (method == questionRequest && belongsToThread) {
+                key(request["id"], params) { Questions(params["questions"].listValues(), writable, ::respond) }
+            } else {
+                val isApproval = method == commandApproval || method == fileApproval
+                val command = params["command"]?.string
+                val changes = remember(params, thread.snapshot) { matchingChanges(thread, params) }
+                val extraPermissions = listOf("additionalPermissions", "networkApprovalContext", "grantRoot").any { field ->
+                    val value = params[field]
+                    value != null && value != JsonValue.Null
+                }
+                val scopeReadable = belongsToThread && !extraPermissions && when (method) {
+                    commandApproval -> !command.isNullOrBlank()
+                    fileApproval -> changes.isNotEmpty()
+                    else -> false
+                }
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(if (belongsToThread && isApproval) "操作审批" else "请在电脑上处理", style = MaterialTheme.typography.headlineSmall)
+                    params["reason"]?.string?.let { Text(it) }
+                    params["cwd"]?.string?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    if (!command.isNullOrEmpty()) ScopeText(command)
+                    if (method == fileApproval && belongsToThread) changes.forEach { change ->
+                        Text(change.first, style = MaterialTheme.typography.titleSmall)
+                        ScopeText(change.second)
+                    }
+                    if (isApproval && !scopeReadable) Text("请到电脑查看这次操作的完整内容。")
+                    if (belongsToThread && !writable) Text("当前连接或会话不支持从手机处理，请到电脑查看。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (isApproval && belongsToThread) {
+                    if (decisionOffered(params, "accept") && scopeReadable) {
+                        Button(onClick = { respond(decision("accept")) }, enabled = writable, modifier = Modifier.fillMaxWidth()) { Text("允许本次") }
+                    }
+                    if (decisionOffered(params, "decline")) {
+                        OutlinedButton(onClick = { respond(decision("decline")) }, enabled = writable, modifier = Modifier.fillMaxWidth()) { Text("拒绝本次") }
+                    }
+                }
+            }
+            TextButton(onClick = dismiss, modifier = Modifier.align(Alignment.End)) { Text("稍后处理") }
+        }
+    }
+}
+
+private fun decision(value: String) = JsonValue.Object(mapOf("decision" to JsonValue.StringValue(value)))
+
+internal fun decisionOffered(params: JsonValue, decision: String): Boolean {
+    if (params !is JsonValue.Object || !params.fields.containsKey("availableDecisions")) return true
+    val offered = params["availableDecisions"]
+    val decisions = (offered as? JsonValue.Array)?.values ?: return false
+    if (decisions.any { it !is JsonValue.StringValue }) return false
+    return decisions.any { it.string == decision }
+}
+
+private fun matchingChanges(thread: CanonicalThread, params: JsonValue): List<Pair<String, String>> {
+    if (params["threadId"]?.string != thread.canonicalThreadId) return emptyList()
+    val turnId = params["turnId"]?.string ?: return emptyList()
+    val itemId = params["itemId"]?.string ?: return emptyList()
+    val turn = thread.snapshot["turns"].listValues().singleOrNull { it["id"]?.string == turnId } ?: return emptyList()
+    val item = turn["items"].listValues().singleOrNull { it["id"]?.string == itemId } ?: return emptyList()
+    if (item["type"]?.string != "fileChange" || item["truncated"]?.boolean == true) return emptyList()
+    return item["changes"].listValues().map { change ->
+        val path = change["path"]?.string?.takeIf { it.isNotBlank() } ?: return emptyList()
+        val diff = change["diff"]?.string?.takeIf { it.isNotBlank() } ?: return emptyList()
+        if (change["truncated"]?.boolean == true || diff.toByteArray().size > 65_536) return emptyList()
+        path to diff
+    }
+}
+
+@Composable
+private fun ScopeText(text: String) {
+    Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.small) {
+        SelectionContainer {
+            Text(text, Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(12.dp),
+                fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, softWrap = false)
+        }
+    }
+}
+
+private fun JsonValue?.listValues(): List<JsonValue> = (this as? JsonValue.Array)?.values.orEmpty()
+
+@Composable
+private fun ColumnScope.Questions(questions: List<JsonValue>, enabled: Boolean, submit: (JsonValue.Object) -> Unit) {
+    val ids = questions.map { it["id"]?.string }
+    if (ids.isEmpty() || ids.any { it.isNullOrBlank() } || ids.toSet().size != ids.size) {
+        Text("问题内容尚未同步，请在电脑上查看。", Modifier.weight(1f))
+        return
+    }
+    var page by rememberSaveable { mutableIntStateOf(0) }
+    val currentPage = page.coerceIn(0, questions.lastIndex)
+    val current = questions[currentPage]
+    val id = ids[currentPage]!!
+    // Answers may contain secrets. Keep text out of saved instance state.
+    val selected = remember { mutableStateMapOf<String, List<String>>() }
+    val custom = remember { mutableStateMapOf<String, String>() }
+    fun answers(key: String): List<String> {
+        val typed = custom[key]?.trim().orEmpty()
+        return if (typed.isNotEmpty()) listOf(typed) else selected[key].orEmpty()
+    }
+    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (questions.size > 1) Text("问题 ${currentPage + 1} / ${questions.size}", style = MaterialTheme.typography.labelMedium)
+        Text(current["question"]?.string ?: current["header"]?.string ?: "需要你的意见", style = MaterialTheme.typography.headlineSmall)
+        current["options"].listValues().forEach { option ->
+            val label = option["label"]?.string ?: return@forEach
+            val values = selected[id].orEmpty()
+            val checked = label in values
+            Row(Modifier.fillMaxWidth().selectable(
+                selected = checked, enabled = enabled, role = Role.RadioButton,
+                onClick = {
+                    selected[id] = listOf(label)
+                    custom.remove(id)
+                },
+            ).heightIn(min = 48.dp).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                RadioButton(checked, onClick = null)
+                Column(Modifier.padding(start = 12.dp)) {
+                    Text(label, style = MaterialTheme.typography.titleSmall)
+                    option["description"]?.string?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                }
+            }
+        }
+        OutlinedTextField(
+            value = custom[id].orEmpty(), onValueChange = { if (it.length <= 20_000) { custom[id] = it; selected.remove(id) } },
+            enabled = enabled, label = { Text("输入你的回答") }, modifier = Modifier.fillMaxWidth(),
+            visualTransformation = if (current["isSecret"]?.boolean == true) PasswordVisualTransformation() else VisualTransformation.None,
+        )
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (currentPage > 0) OutlinedButton(onClick = { page = currentPage - 1 }) { Text("上一题") }
+        if (currentPage < questions.lastIndex) {
+            Button(onClick = { page = currentPage + 1 }, enabled = enabled && answers(id).isNotEmpty()) { Text("下一题") }
+        } else {
+            Button(enabled = enabled && ids.all { answers(it!!).isNotEmpty() }, onClick = {
+                val records = ids.filterNotNull().associateWith { key ->
+                    JsonValue.Object(mapOf("answers" to JsonValue.Array(answers(key).map(JsonValue::StringValue))))
+                }
+                submit(JsonValue.Object(mapOf("answers" to JsonValue.Object(records))))
+            }) { Text("提交回答") }
+        }
+    }
+}

@@ -78,3 +78,50 @@ Phase 0 结束后在本地临时目录（勿提交敏感 Token）保存如下结
   "verdict": "go"
 }
 ```
+
+---
+
+## 2026-11-30 实测补充（部分 PoC，`emulator_qualified`）
+
+在 `xiaomi-flagship-phone-api35` 的 Android 15 / API 35 ARM64 AVD
+（`emulator-5558`）中，使用非调试 APK 的 `android.app.Instrumentation`，
+从目标应用 `untrusted_app` 域启动 Termux PRoot 5.1.107.102。SELinux
+保持 `Enforcing`，没有 root 或更改系统策略。
+
+- `nativeLibraryDir/libproot.so --version` 在目标应用 UID 下运行成功。
+- 最小 PRoot guest 曾在 `filesDir/rootfs` 下成功运行 Debian Bookworm ARM64
+  `/usr/bin/true`。本次 Node 探针使用 Termux Android ARM64 Node 包和依赖，
+  构造最小 guest rootfs，不包含 Debian 完整用户空间。
+- PRoot、loader、`libtalloc` 和 `libandroid-shmem` 的 ELF `PT_LOAD` 均为
+  `0x4000`（16 KiB）对齐。
+- API 35、target SDK 35、arm64-v8a 和 `untrusted_app` 域均为运行时回读。
+- Node.js v26.13.1 在应用域和 PRoot guest 内均通过版本检查，且从两处
+  请求 `https://gateway.medopl.com/api/v1/auth/login` 均收到公网 HTTP 404，
+  证明 TLS 和网络可达。
+
+这组结果证明 API 35 AVD 中 PRoot、最小 guest rootfs 内的 Android ARM64
+Node 与 HTTPS 探针通过。它不代表 Debian 用户空间上的 Node 兼容性。Studio
+健康检查、Codex 十轮联网与文件操作、Framework
+`opld` socket 和 Doze 15 分钟恢复尚未验证，Phase 0 Go/No-Go 尚未完成。
+候选运行时的 SHA256 清单来自本机构建，未提供跨设备来源认证。HTTPS 提供
+候选 tar 包与同源清单不能替代独立发布签名、可信来源或固定期望值；App
+不得把未认证候选自动下载并执行。
+
+本次分项探针结构化回执位于 `/tmp/opl-android-poc1130/receipt.json`，完整原始
+输出位于 `/tmp/opl-android-poc1130/run-native-node-default-final.log`，均不含账号
+凭据。该回执记录脚本退出码 `0` 和 guest Node/HTTPS 结果，不能代替 Phase 0
+完整 Go 回执。
+可用以下命令重跑 PRoot、guest Node 与 HTTPS 探针。官方 Termux 仓库较慢时，
+可通过 `TERMUX_REPOSITORY` 指定镜像，下载内容仍逐包校验固定 SHA-256：
+
+```sh
+export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
+export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
+TERMUX_REPOSITORY=https://termux.librehat.com/apt/termux-main \
+  scripts/phase0/run-native-node.sh emulator-5558
+```
+
+脚本对下载的测试依赖校验 SHA-256，构建并签署临时非调试探针 APK，
+在指定 AVD 安装、执行后卸载。验收同时要求应用域与 guest Node 版本和
+HTTPS 探针通过。脚本拒绝非模拟器串号、非 API 35、非 ARM64、SELinux
+非 Enforcing 或已安装的同名探针。

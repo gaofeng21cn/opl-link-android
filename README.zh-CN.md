@@ -8,14 +8,14 @@
 
 <h1 align="center">OPL Link Android</h1>
 
-<p align="center"><strong>One Person Lab App 的原生 Android 客户端 — 手机、折叠屏与平板远程伴侣</strong></p>
-<p align="center">延续电脑端实时任务 · 审阅变更并回复审批 · 发送附件与分享成果 · 未来可选本机节点与平板工作台</p>
+<p align="center"><strong>OPL Link 通用 Android 伴侣 — 支持 Codex、Antigravity、OPL DSH、手机、折叠屏与平板</strong></p>
+<p align="center">接续原电脑与 Harness 会话 · 按能力开放操作 · 移动端快速加载 · 端到端加密</p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/status-%E6%97%A9%E6%9C%9F%E7%A0%94%E5%8F%91%20%C2%B7%20WP--1.1-946013.svg" alt="早期研发 · WP-1.1" />
+  <img src="https://img.shields.io/badge/status-%E8%BF%9C%E7%A8%8B%E4%BC%B4%E4%BE%A3%E5%AE%9E%E7%8E%B0%E4%B8%AD-946013.svg" alt="远程伴侣实现中" />
   <img src="https://img.shields.io/badge/Android-10%2B%20(API%2029%2B)-4c65ad.svg" alt="Android 10+ (API 29+)" />
   <img src="https://img.shields.io/badge/form%20factors-%E6%89%8B%E6%9C%BA%20%C2%B7%20%E6%8A%98%E5%8F%A0%E5%B1%8F%20%C2%B7%20%E5%B9%B3%E6%9D%BF-black.svg" alt="手机、折叠屏与平板" />
-  <a href="https://github.com/gaofeng21cn/one-person-lab-app"><img src="https://img.shields.io/badge/companion-OPL%20App-0969da.svg" alt="OPL App 伴侣" /></a>
+  <a href="https://github.com/gaofeng21cn/one-person-lab-app"><img src="https://img.shields.io/badge/hosts-Link%20Host%20%2B%20OPL%20App-0969da.svg" alt="OPL Link Host 与 OPL App 内置 Host" /></a>
 </p>
 
 <p align="center">
@@ -27,24 +27,23 @@
 </p>
 
 > [!NOTE]
-> **早期研发 · WP-1.1 源码已验证。**
-> 五个 Gradle 模块已可编译，纯 JVM 协议核心通过 Noise IK 固定向量及 Node 实时互通验证。Android 应用当前为占位壳，尚无公开 APK。如果你正在寻找 iPhone / iPad 客户端，请前往 [`opl-link`](https://github.com/gaofeng21cn/opl-link)（TestFlight 外部测试 / Xcode 源码构建）。
+> **Android APK 尚未公开发布。** 五模块工程与纯 JVM 协议核心已合入 `main`。远程伴侣实现与 Android 本机运行时资格分开验收。本机已构建 `baseRelease` 并按固定发布证书校验；私钥只保存在本机，公开灰度尚未发布。当前 API 35 AVD 已通过 PRoot 启动、guest 内 Node.js v26.13.1 和应用域与 guest HTTPS 探针；Studio、Codex、Framework 和 Doze 资格仍待验证，本机运行时 PoC 尚无 Go 结论。如果你正在寻找 iPhone / iPad 客户端，请前往 [`opl-link`](https://github.com/gaofeng21cn/opl-link)（TestFlight 外部测试 / Xcode 源码构建）。
 
-OPL Link Android 是 [One Person Lab App](https://github.com/gaofeng21cn/one-person-lab-app) 面向 Android 手机、折叠屏与平板的原生客户端。Phase 1 以**远程伴侣**为核心：登录与电脑相同的 OPL Gateway 账号，即可在离开桌面后继续既有的电脑端 Codex 对话、浏览工作区文件、处理操作审批与提问，并随时插话或中断运行，同时电脑始终保留全部历史记录、模型凭据与执行权威。Phase 2 将进一步带来可选的**本机独立节点**与**平板便携工作台**，在离线或移动场景下也能独立运转。
+OPL Link Android 将 Codex、Antigravity 与 OPL DSH 会话带到手机、折叠屏和平板。电脑可运行独立 OPL Link Host，也可使用 OPL App 内置 Link Host。手机始终把会话与操作路由回所属电脑和 Harness，由其保留历史、模型凭据、执行循环与权限。[通用宿主设计](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/docs/product/opl-link-universal-host.md)。
 
 <table>
   <tr>
     <td width="33%" valign="top">
-      <strong>远程伴侣（Phase 1）</strong><br/>
-      手机与电脑登录同一个 OPL Gateway 账号即可自动发现并连接在线的 Mac、Windows、Linux 或 Docker 主机；也支持 120 秒一次性扫码配对。
+      <strong>多 Harness 远程伴侣</strong><br/>
+      使用 OPL Gateway 账号发现或一次性二维码连接电脑；各 Host 按自身能力提供 Codex、Antigravity CLI、只读 Antigravity Desktop 与 OPL DSH。
     </td>
     <td width="33%" valign="top">
-      <strong>完整对话、审批与文件交付</strong><br/>
-      接续同一会话、审阅完整 diff 后决定允许或拒绝、支持最多 5 个（单个 ≤ 10 MiB）附件，并在手机、折叠屏与平板上自适应浏览与分享成果。
+      <strong>能力驱动的操作与文件交付</strong><br/>
+      接续所选 Harness 会话、查看其可用的审批与操作、附加最多 5 个文件（单个 ≤ 10 MiB），并在不同屏幕上分享成果。
     </td>
     <td width="33%" valign="top">
-      <strong>未来可选本机节点与平板工作台（Phase 2）</strong><br/>
-      按需开启隔离的 Android 本机节点离线执行轻量 Codex 任务；平板大屏端支持一键切入内置完整 Studio WebUI 工作台。
+      <strong>单独验收的 Android 运行时</strong><br/>
+      本机 Codex 节点和平板 Studio 工作台都要单独通过上游合同、可信运行时来源与完整性校验、ARM64 AVD 验收，不影响远程伴侣交付。
     </td>
   </tr>
 </table>
@@ -53,18 +52,20 @@ OPL Link Android 是 [One Person Lab App](https://github.com/gaofeng21cn/one-per
 
 ## 核心功能
 
-### Phase 1 — 远程伴侣
+### 远程伴侣
 
-- **多机聚合与单机筛选**：默认在「全部电脑」中按主机分组浏览项目、对话与待审批事项，也可以切换筛选单台 Mac、Windows、Linux 或 Docker 电脑；继续对话时请求始终发往所属电脑的原始 `threadId`，手机端不维护第二套远程历史权威。
+- **电脑与 Harness 聚合**：按电脑、项目与 Harness 浏览会话。独立 OPL Link Host 可提供 Codex、Antigravity CLI、只读 Antigravity Desktop 与 OPL DSH。OPL App 内置 Host 继续受支持。操作路由至所属电脑、Harness 与 canonical 会话。
+- **按宿主能力显示操作**：依据 `/api/link/bootstrap` 的 Harness 能力、在线状态与 `readOnly` 属性展示操作。Antigravity Desktop 作为只读监看入口；宿主允许时可显式接力到独立 Antigravity CLI 会话。
+- **移动端快速阅读**：优先读取最近轮次，分页读取旧内容，按 revision 刷新，仅在展开时读取完整过程项，读取缓存使用 Keystore 加密。
 - **手机、折叠屏与平板自适应**：采用一套原生的多形态自适应布局，分别覆盖手机单栏、折叠屏双栏与平板多栏浏览；支持浅深色主题、`1.0x–2.0x` 系统大字体、TalkBack 无障碍，且在横竖屏旋转、折叠开合与分屏拖拽时完整保持当前主机、对话、草稿与滚动位置。
 - **正文优先的移动端阅读与交互**：助手回复采用原生 Markdown 渲染（支持标题、列表、表格与一键复制代码块），命令、工具调用与推理过程默认折叠；支持在轮次运行中插话（`steer`）、中断停止（`interrupt`），以及一次附带最多 5 个图片或文件附件（单个 `<= 10 MiB`）。
 - **审慎的底部审批与结构化提问**：文件修改与命令执行审批会在底部面板展示清晰原因、影响范围与完整可读 diff 后才允许单次同意；超出手机安全边界的高权限动作可直接在手机拒绝或留回电脑处理。结构化单选/多选/自由文本提问支持逐题填写与显式提交。
 - **工作区文件下载与系统分享**：浏览当前会话的工作区产出，支持断点校验分段下载（最高 256 MiB、`If-Match` 校验）、Markdown 原生渲染预览，以及调用 Android 系统查看器与 Share Sheet 分享导出。
 
-### Phase 2 — 未来可选本机节点与平板工作台
+### 可选 Android 本机节点与平板工作台
 
-- **隔离的「本机（Android 本地运行）」节点**：用户主动开启并下载精简 ARM64 运行时后，设备列表中会出现独立的「本机」节点（基于 `PRoot` 运行精简 ARM64 rootfs 中的 headless `opl-studio` 与官方 `@openai/codex`）。它拥有独立的设备标识、`CODEX_HOME` 与受控私有工作区目录，**绝不与远程电脑历史混杂**；即使本地运行时未启用或异常，也不会影响远程伴侣主链路。
-- **平板完整 Studio 工作台**：在宽屏平板（`>= 840dp`）上，可从原生对话一键切入受限内置 WebView 挂载的本机 `opl-studio` 完整网页工作台，管理插件、调整设置或进行高级工作区浏览，并接入 Android 原生 SAF 文件选择器。
+- **独立的资格轨道**：Android 本机 Codex 执行与平板 Studio WebUI 是可选目标。发布前必须具备上游 Android 本机节点机器合同，并在 ARM64 AVD 实际验证已打包运行时。仅存在 `localHost` 构建变体不能证明运行时可用。
+- **私有工作区边界**：通过资格验证的本机节点应把工作区放在应用私有 POSIX 目录，并通过 `DocumentsProvider` 与 SAF 访问。`hostDeviceId`、`CODEX_HOME`、历史和权限均与远程电脑隔离。
 - **清晰的移动能力边界**：本机节点专注问答、代码与文档编辑、轻量 CLI/Git/Skill 及离线草稿，明确不包含视频渲染、Playwright 浏览器自动化或桌面 CUA 等重型桌面管线。
 
 ### Phase 3 — 可选手机扩展（按需规划）
@@ -75,19 +76,20 @@ OPL Link Android 是 [One Person Lab App](https://github.com/gaofeng21cn/one-per
 
 ## 三步连接方式
 
-规划中的日常使用流程如下：
+日常使用流程如下：
 
-1. **电脑端保持 OPL App 运行**：在你的电脑或 Docker 主机上打开 [One Person Lab App](https://github.com/gaofeng21cn/one-person-lab-app)，登录 OPL Gateway 账号（桌面端默认开启手机访问）。
-2. **Android 端登录同一账号**：在手机、折叠屏或平板上打开 OPL Link Android，登录**同一个 OPL Gateway 账号**即可自动发现并连接在线主机；也可扫码桌面生成的 120 秒一次性二维码（`opllink://pair?...`）并核对电脑公钥指纹。
-3. **随时无缝接续**：打开任意项目对话或临时对话，查看进度、回复审批与提问，切回前台时自动重新同步最新状态。
+1. **启动支持的 Host**：在电脑运行独立 OPL Link Host，或在 OPL App 开启 Link 访问。Host 只公开自身已支持的 Harness。
+2. **连接 Android**：登录同一 OPL Gateway 账号发现注册电脑，或扫描 120 秒二维码并核对主机公钥指纹。账号发现通过固定的 OPL Cloud service-grant 端点换取 Relay 专用授权。
+3. **选择会话所有者**：选择电脑与 Harness，再打开既有会话；只有在线且具有写入能力的 Harness 才显示相应写入操作。
 
-> **免配置自动选路**：客户端按 `局域网/P2P (WebRTC DataChannel) -> TURN -> 加密 WSS Relay` 自动协商传输通道，无需配置 VPN 或路由器端口映射。
+> **加密传输**：客户端使用可用的局域网/P2P、TURN 或 WSS Relay 路径。切换路径时会创建新的连接与 Noise 会话；Relay 只转发密文。
 
 ---
 
 ## 隐私与安全
 
-- **电脑端保留数据与执行权威**：远程会话数据库、模型 API 凭据与工具执行边界始终留在你自己的电脑上，手机不保存远程历史副本或桌面模型密钥（Phase 2 本机节点仅在本地私有目录与受随机 token 保护的 `127.0.0.1` 回环上运行）。
+- **各 Harness 保留权威**：远程会话库、模型凭据、执行循环和权限仍由所选电脑与 Harness 持有。Android 不运行竞争性的 Agent Loop，也不建立第二套远程历史权威。
+- **受限的 OPL Cloud 凭据交换**：账号发现时，Android 使用 `POST https://cloud.medopl.com/api/v2/client/service-grant` 把 OPL Gateway access token 换为 Relay 专用授权，并仅向 Relay 发送该授权，不发送 Gateway access token。
 - **全程 `Noise_IK` 端到端加密**：每次远程连接都会建立基于电脑固定身份公钥的 `Noise_IK_25519_ChaChaPoly_SHA256` 加密通道；中继服务仅转发密文，无法读取对话内容。
 - **每主机独立 Android Keystore 隔离**：传输私钥与主机凭据按服务器原点、账号范围与主机设备 ID 隔离保存在 Android Keystore 加密存储中。
 - **断网绝不静默重放**：断线时保留当前画面与本地草稿并禁用写入动作；对于发送、插话、停止或审批等结果不确定的操作，会展示独立的不确定提示横幅，直至从主机确认状态后才允许解除，绝不自动重发。
@@ -97,11 +99,13 @@ OPL Link Android 是 [One Person Lab App](https://github.com/gaofeng21cn/one-per
 
 ## 下载与研发进度
 
+当前交付主线是远程伴侣，同时支持独立 OPL Link Host 和 OPL App 内置 Host。多 Harness 路由、真实 Host 联调和手机/平板 AVD 验收仍在进行。本机节点是独立资格轨道，上游合同已具备。当前 PoC 已在 PRoot 客体内启动 Node.js v26.13.1 并通过 HTTPS 探针，Studio、Codex 完整运行和其他资格门禁仍未完成。
+
 | 阶段 / 平台 | 当前状态 | 说明 |
 | --- | --- | --- |
-| **当前仓库** | WP-1.1 源码已验证 | 已有五个 Gradle 模块和纯 JVM 协议核心，尚无公开 APK。 |
-| **Phase 1 — 远程伴侣（`base` APK）** | 规划中 | 纯远程伴侣首发版本，计划通过 **GitHub Releases APK 灰度**分发（遵循商店合规架构） |
-| **Phase 2 — 本机节点与平板工作台（`localHost` APK）** | 规划中 | 计划通过 **GitHub Releases 侧载 APK** 分发，按需启用本机 ARM64 运行时与平板 WebUI（前置门禁为 Phase 0 PoC 与上游合同） |
+| **当前仓库** | 远程伴侣实现中 | 五模块工程与协议核心已在 `main`。尚未公开发布 APK。 |
+| **远程伴侣（`base` APK）** | 实现与集成中 | 多 Harness 路由、真实 Host 联调和手机/平板 AVD 验收仍待完成。 |
+| **本机 Codex 与平板 Studio（`localHost` APK）** | 独立资格门禁 | 上游 Android 本机节点合同已具备。当前 AVD 结果以 Phase 0 回执为准；可信运行时来源和仍未通过的资格门禁继续单独跟踪。 |
 | **iPhone & iPad (`opl-link`)** | 外部测试 / 源码构建 | 由独立仓库 [`gaofeng21cn/opl-link`](https://github.com/gaofeng21cn/opl-link) 维护与分发 |
 
 > Phase 1 不承诺后台 FCM 系统推送，回到前台时自动重连并同步最新状态。本地开发与自动化门禁在 Apple Silicon ARM64 Android 15/16 AVD 上执行（结论标注为 `emulator_qualified`），小米 HyperOS 后台策略等厂商 ROM 真机行为将在后续灰度期通过 [设备测试模板](.github/ISSUE_TEMPLATE/beta-device-report.md) 收集实测验证。
@@ -115,13 +119,13 @@ OPL Link Android 是 [One Person Lab App](https://github.com/gaofeng21cn/one-per
 
 ### 当前仓库状态
 
-Android 工程蓝图已记录 WP-1.1 源码与构建验证结果。`localHost` 变体接入了占位模块。Phase 0 PoC 和模拟器验收待执行。 [Android 工程蓝图](contracts/android-blueprint.json) · [Phase 0 PoC 手册](docs/phase-0-poc-plan.md)
+Android 蓝图记录了五模块工程与协议基线。远程伴侣和本机节点分别核对实现与验收状态，见[Android 蓝图](contracts/android-blueprint.json)、[交付计划](docs/delivery-plan.md)与[Phase 0 PoC 手册](docs/phase-0-poc-plan.md)。
 
 ### 已拍板工程基线
 
 1. **仓库分工与跨仓 SSOT**：`gaofeng21cn/opl-link-android` 与 iOS/Relay 仓 [`opl-link`](https://github.com/gaofeng21cn/opl-link) 分离维护；跨端产品、业务 Wire、互联网接入与手机扩展的唯一合同权威由 [`one-person-lab-app`](https://github.com/gaofeng21cn/one-person-lab-app) 持有。
 2. **UI 技术栈与平台约束**：`Kotlin + Jetpack Compose + Material 3 Adaptive`，一套自适应布局覆盖 `Compact (<600dp)` 手机、`Medium (600–840dp)` 折叠屏与 `Expanded (>=840dp)` 平板；`minSdk = 29`、`compileSdk = 35`、`targetSdk = 35`、主 ABI `arm64-v8a`，所有 `.so` 强制满足 **16KB ELF 页对齐**。构建变体严格区分为 `base`（Phase 1 商店合规，零 `PRoot`）与 `localHost`（Phase 2 侧载增强）。
-3. **协议与安全对等**：实现 `opl_link_studio_wire.v2`（严格 13 方法 `/api/link/invoke` 白名单，单一 Codex 权威且禁止第二套 DSH agent loop）、`RTCH`（12-byte header / 8 KiB chunk）+ `DSHF`（17-byte header / 48 KiB chunk）分片、`Noise_IK_25519_ChaChaPoly_SHA256` 固定公钥通道、严格 JSON 解析、Android Keystore 分主机隔离（`serverOrigin | accountScope | hostDeviceId`），以及每次切路重建 `epoch` 的 `LAN/P2P -> TURN -> WSS Relay` 选路。
+3. **协议与安全**：使用 `opl_link_studio_wire.v2` 的 14 方法闭集白名单（含按需读取的 `readThreadItem`），并把操作路由至所选电脑和 Harness。采用 `RTCH`（12-byte header / 8 KiB chunk）、`DSHF`（17-byte header / 48 KiB chunk）与固定公钥 `Noise_IK_25519_ChaChaPoly_SHA256`。凭据按 `serverOrigin | accountScope | hostDeviceId` 隔离；每次切路创建新连接、Noise 会话与 `epoch`。
 4. **存储与文件互通**：Phase 2 本机工作区存放在应用私有高速 POSIX 目录（`context.filesDir/workspaces`），配合 `OplWorkspaceDocumentsProvider`、系统分享与 SAF 导入/导出，禁止在 `/sdcard` FUSE 上直接执行 `git` 或 `codex`。
 5. **AVD 硬件 Profile 与证据口径**：本地无安卓真机，所有本地门禁在 Apple Silicon Mac 上的 **ARM64 Android 15/16 AVD** 执行（按最新款小米旗舰手机 `xiaomi-flagship-phone-api35` 与小米平板 `xiaomi-flagship-tablet-api35` 规格建立 Profile），本地通过一律标注为 `emulator_qualified`；厂商 ROM 后台保活与蜂窝网络真机表现需经由 GitHub Releases 灰度反馈模板（[`.github/ISSUE_TEMPLATE/beta-device-report.md`](.github/ISSUE_TEMPLATE/beta-device-report.md)）获取 `beta_physical_device_readback` 证据。
 
