@@ -125,3 +125,34 @@ TERMUX_REPOSITORY=https://termux.librehat.com/apt/termux-main \
 在指定 AVD 安装、执行后卸载。验收同时要求应用域与 guest Node 版本和
 HTTPS 探针通过。脚本拒绝非模拟器串号、非 API 35、非 ARM64、SELinux
 非 Enforcing 或已安装的同名探针。
+
+## 2026-12-01 实际 Studio 运行时接入（局部 PoC，`emulator_qualified`）
+
+Studio owner 在修正归档展开字节数后构建并签署 Studio 0.1.19 ARM64
+运行时。Android `localHostDebug` 应用在 API 35 ARM64 AVD 中实际完成 manifest
+固定公钥验签、归档长度与 SHA-256 校验、应用私有目录解包、active pointer
+激活、PRoot 启动和 Studio `/healthz` 检查。归档 SHA-256 为
+`2f88fe5313086984dcddfef7717de17d2c1e507f8a5e6d563247f2f73dee9fbe`，签名
+manifest 声明 `rootfsBytes=2,589,962,240`。运行时由 APK 自带的 ARM64
+PRoot 与 loader 启动，Studio 只监听 Android 私有回环端口。
+
+真实 Studio `/api/link/bootstrap` 已经由 Android 本机 Host 授权链路回读，
+返回 Codex Harness。Framework v2 `opld` 读取
+`app.state.get(profile=fast)` 成功，探针约 75 ms。官方 Codex 0.172.0
+app-server 的 `initialize` 与 `account/read` 返回成功；后者确认当前隔离
+`CODEX_HOME` 尚无账号并要求 OpenAI 身份验证。没有配置测试账号，因此未执行
+真实 Codex 回合，不能据此声称十轮联网或文件操作通过。
+
+`LocalRuntimeArchiveSmokeTest` 已完成真实归档的五轮启动/停止、health、回环
+端口释放、Host 授权与 bootstrap、`/first-run` WebView 同源资源渲染、前台通知
+Stop 和子进程清理。导航仅允许活跃本机节点的受限 Studio 路由，CSP 按本次
+认证 HTML 中动态 inline script 内容生成 SHA-256 白名单，`base-uri` 与
+`connect-src` 限定在精确 loopback origin。第二个 API 35 ARM64 AVD 上的 15 分钟
+强制 Doze 回归也通过：深度待机 900,001 ms，期间 app UID 下 PRoot、Studio、Node
+和 Codex 子进程保持运行；恢复后 health、Link bootstrap 与 app-server
+`initialize/account/read` 通过，测试收尾后进程归零、Foreground Service 退出。
+
+以上均限定为 AVD 探针。Phase 0 Go 仍需已授权账号下的真实多轮对话、联网与
+工作区文件操作，以及尚未完成的 DNS、断网和升级回滚覆盖。由于本机没有预配置
+Codex 登录，本轮 `account/read` 的成功结果是无账号状态下要求 OpenAI
+身份验证，没有伪造实际对话验收。

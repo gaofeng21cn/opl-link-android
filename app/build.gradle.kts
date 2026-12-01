@@ -52,8 +52,19 @@ android {
 
     buildTypes {
         getByName("release") {
+            // Phase 0 has no Go receipt. Keep the optional local runtime debug-only
+            // until its physical qualification gate is explicitly satisfied.
+            buildConfigField("boolean", "LOCAL_HOST_ENABLED", "false")
             if (releaseSigningReady) signingConfig = signingConfigs.getByName("release")
         }
+    }
+
+    androidComponents.beforeVariants(androidComponents.selector().all()) { variant ->
+        if (variant.name == "localHostRelease") variant.enable = false
+    }
+
+    packaging {
+        jniLibs.useLegacyPackaging = true
     }
 
     buildFeatures {

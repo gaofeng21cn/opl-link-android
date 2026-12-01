@@ -143,6 +143,36 @@ class AndroidRuntimeArtifactVerifierTest {
     }
 
     @Test
+    fun extractsVerifiedArchiveWithoutFollowingSymlinks() {
+        val archive = gzipTar(
+            entry("usr/", DIRECTORY),
+            entry("usr/local/", DIRECTORY),
+            entry("usr/local/bin/", DIRECTORY),
+            entry("usr/local/bin/opl-android-studio", REGULAR_FILE, "studio".toByteArray()),
+            entry("usr/local/bin/node", REGULAR_FILE, "node".toByteArray()),
+            entry("opt/", DIRECTORY),
+            entry("opt/codex/", DIRECTORY),
+            entry("opt/codex/bin/", DIRECTORY),
+            entry("opt/codex/bin/codex", REGULAR_FILE, "codex".toByteArray()),
+            entry("usr/local/bin/studio-link", SYMBOLIC_LINK, linkTarget = "opl-android-studio"),
+        )
+        val temp = createTempFile("runtime-", ".tar.gz")
+        val destination = File.createTempFile("runtime-root-", "").apply { delete() }
+        try {
+            temp.writeBytes(archive.bytes)
+            val verified = AndroidRuntimeArtifactVerifier.VerifiedRuntime(testManifest(archive.expandedBytes), temp)
+            AndroidRuntimeArtifactVerifier.extract(verified, destination)
+            assertEquals("studio", File(destination, "usr/local/bin/opl-android-studio").readText())
+            assertEquals("opl-android-studio", java.nio.file.Files.readSymbolicLink(
+                File(destination, "usr/local/bin/studio-link").toPath(),
+            ).toString())
+        } finally {
+            temp.delete()
+            destination.deleteRecursively()
+        }
+    }
+
+    @Test
     fun verifiesTheFullSignedRuntimeArchiveWhenProvided() {
         val archivePath = System.getenv("OPL_ANDROID_RUNTIME_FIXTURE_ARCHIVE")
             ?: System.getProperty("opl.android.runtime.archive")

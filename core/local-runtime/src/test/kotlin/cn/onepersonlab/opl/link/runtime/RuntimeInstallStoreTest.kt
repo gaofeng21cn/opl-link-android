@@ -1,0 +1,162 @@
+package cn.onepersonlab.opl.link.runtime
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+class RuntimeInstallStoreTest {
+    private val manifest = fixture("manifest.json")
+    private val signature = fixture("manifest.json.sig")
+    private val signed = AndroidRuntimeArtifactVerifier.verifySignedManifest(manifest, signature)
+    private val legacy = "runtime-${signed.studioVersion}-${signed.artifactSha256.take(16)}"
+
+    @Test
+    fun uninstallRemovesAllOwnedVersionsAndNeverTraversesGuestLinks() = withStore { root, store ->
+        val retained = File(root, "native").apply { mkdir() }
+        val marker = File(retained, "keep").apply { writeText("native component") }
+        val old = File(root, legacy).apply { mkdir() }
+        Files.createSymbolicLink(File(old, "guest-link").toPath(), retained.toPath())
+        val newer = File(root, "runtime-1.0.0-${"1".repeat(64)}@${UUID.randomUUID()}")
+        Files.createSymbolicLink(newer.toPath(), retained.toPath())
+        val staging = File(root, ".staging-${UUID.randomUUID()}").apply { mkdir() }
+        val tempPointer = File(root, ".active-${UUID.randomUUID()}").apply { createNewFile() }
+        File(root, "active").writeText("unreadable version name\n")
+
+        store.uninstall()
+        store.uninstall()
+
+        assertTrue(marker.isFile)
+        assertFalse(old.exists())
+        assertFalse(Files.isSymbolicLink(newer.toPath()))
+        assertFalse(staging.exists())
+        assertFalse(tempPointer.exists())
+        assertNull(store.active())
+    }
+
+    @Test
+    fun refusesMetadataThatDoesNotBelongToThePointer() = withStore { root, store ->
+        val pointer = File(root, "active")
+        val mislabeled = "runtime-0.1.20-${signed.artifactSha256.take(16)}"
+        val wrong = File(root, mislabeled).apply { mkdir() }
+        File(wrong, "manifest.json").writeBytes(manifest)
+        File(wrong, "manifest.json.sig").writeBytes(signature)
+        pointer.writeText("$mislabeled\n")
+        val identity = assertThrows(IllegalArgumentException::class.java) { store.active() }
+        assertTrue(identity.message.orEmpty().contains("signed identity"))
+
+        val actual = File(root, legacy).apply { mkdir() }
+        File(actual, "manifest.json").writeBytes(ByteArray(65537))
+        pointer.writeText("$legacy\n")
+        val length = assertThrows(IllegalArgumentException::class.java) { store.active() }
+        assertTrue(length.message.orEmpty().contains("metadata size"))
+
+        Files.delete(pointer.toPath())
+        val marker = File(root, "keep").apply { writeText(legacy) }
+        Files.createSymbolicLink(pointer.toPath(), marker.toPath())
+        assertThrows(IllegalArgumentException::class.java) { store.active() }
+        store.uninstall()
+        assertEquals(legacy, marker.readText())
+    }
+
+    @Test
+    fun failedImportLeavesTheOldPointerAndCleansOnlyAbandonedTemporaryFiles() = withStore { root, store ->
+        val existing = File(root, legacy).apply { mkdir() }
+        val pointer = File(root, "active").apply { writeText("$legacy\n") }
+        val leftover = File(root, ".staging-${UUID.randomUUID()}").apply { mkdir() }
+        val unrelated = File(root, ".staging-other").apply { mkdir() }
+        val truncated = File(root, "truncated").apply { writeBytes(byteArrayOf(0)) }
+
+        assertThrows(IllegalArgumentException::class.java) { store.install(manifest, signature, truncated) }
+
+        assertEquals("$legacy\n", pointer.readText())
+        assertTrue(existing.isDirectory)
+        assertFalse(leftover.exists())
+        assertTrue(unrelated.isDirectory)
+        assertEquals(setOf("active", legacy, unrelated.name, truncated.name), root.list()!!.toSet())
+    }
+
+    @Test
+    fun reimportsRealSignedRuntimeWithLostPointerWhileAnotherStoreCleansStaging() = withStore { root, store ->
+        val path = System.getenv("OPL_ANDROID_RUNTIME_FIXTURE_ARCHIVE")
+        assumeTrue("Set OPL_ANDROID_RUNTIME_FIXTURE_ARCHIVE for the signed installation test", !path.isNullOrBlank())
+        val archive = File(path!!)
+        val old = File(root, legacy).apply { mkdir() }
+        File(old, "manifest.json").writeBytes(manifest)
+        File(old, "manifest.json.sig").writeBytes(signature)
+        val remoteVersion = File(root, "runtime-0.1.18-${"2".repeat(16)}").apply { mkdir() }
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val installing = pool.submit<RuntimeInstallStore.InstalledRuntime> {
+                store.install(manifest, signature, archive)
+            }
+            val deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(2)
+            while (!installing.isDone && root.list()!!.none { it.startsWith(".staging-") } &&
+                System.nanoTime() < deadline) {
+                Thread.sleep(10)
+            }
+            val secondStore = RuntimeInstallStore(root)
+            secondStore.clearFailedStaging()
+            val installed = installing.get(5, TimeUnit.MINUTES)
+            assertEquals(installed, secondStore.active())
+            assertEquals(installed.rootfs.parentFile!!.name, File(root, "active").readText().trim())
+            assertTrue(File(installed.rootfs, signed.entrypoint.removePrefix("/")).isFile)
+            assertFalse(old.exists())
+            assertTrue(remoteVersion.isDirectory)
+
+            File(root, "active").writeText("${remoteVersion.name}\n")
+            val reinstalled = store.install(manifest, signature, archive)
+            assertEquals(signed, reinstalled.verified.manifest)
+            assertEquals(reinstalled.rootfs.parentFile!!.name, File(root, "active").readText().trim())
+            assertFalse(installed.rootfs.exists())
+            assertTrue(remoteVersion.isDirectory)
+            store.uninstall()
+            assertEquals(emptyList<String>(), root.list()!!.toList())
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun rejectsSignedUpgradeWhoseExpandedSizeDiffersAndPreservesActiveRuntime() = withStore { root, store ->
+        val firstPath = System.getenv("OPL_ANDROID_RUNTIME_FIXTURE_ARCHIVE")
+        val secondPath = System.getenv("OPL_ANDROID_RUNTIME_UPGRADE_ARCHIVE")
+        assumeTrue("Provide both signed runtime builds for the upgrade verification",
+            !firstPath.isNullOrBlank() && !secondPath.isNullOrBlank())
+        val firstArchive = File(firstPath!!)
+        val secondArchive = File(secondPath!!)
+        val newerManifest = File("${secondArchive.path}.json").readBytes()
+        val newerSignature = File("${secondArchive.path}.json.sig").readBytes()
+        val newer = AndroidRuntimeArtifactVerifier.verifySignedManifest(newerManifest, newerSignature)
+        assertTrue(newer.artifactSha256 != signed.artifactSha256)
+
+        val first = store.install(manifest, signature, firstArchive)
+        val upgradeError = assertThrows(IllegalArgumentException::class.java) {
+            store.install(newerManifest, newerSignature, secondArchive)
+        }
+        assertTrue(upgradeError.message.orEmpty().contains("Expanded runtime archive"))
+        assertEquals(first, store.active())
+        assertTrue(first.rootfs.isDirectory)
+        assertEquals(setOf("active", first.rootfs.parentFile!!.name), root.list()!!.toSet())
+    }
+
+    private fun withStore(block: (File, RuntimeInstallStore) -> Unit) {
+        val root = Files.createTempDirectory("opl-runtime-install-").toFile().canonicalFile
+        try {
+            block(root, RuntimeInstallStore(root))
+        } finally {
+            deleteRuntimeTree(root.toPath())
+        }
+    }
+
+    private fun fixture(name: String): ByteArray =
+        checkNotNull(javaClass.getResourceAsStream("/runtime-v0.1.19/$name")).use { it.readBytes() }
+}

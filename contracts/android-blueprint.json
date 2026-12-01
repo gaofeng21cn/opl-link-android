@@ -2,8 +2,8 @@
   "schema": "opl_link_android_blueprint.v1",
   "authority_role": "local_implementation_blueprint_not_cross_repo_ssot",
   "repo": "gaofeng21cn/opl-link-android",
-  "state": "wp_1_1_source_verified",
-  "current_phase": "phase_1_wp_1_1_source_verified",
+  "state": "remote_companion_implementation_and_local_host_avd_qualification_in_progress",
+  "current_phase": "phase_1_remote_companion_qualification_and_phase_2_local_host_qualification",
   "upstream_ssot_refs": {
     "roadmap": "https://github.com/gaofeng21cn/one-person-lab-app/blob/main/docs/product/opl-link-android-plan.md",
     "product_contract": "https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion.json",
@@ -68,16 +68,16 @@
     "localHost": {
       "phase": "phase_2",
       "initial_channel": "github_releases_sideload_apk",
-      "proot_bundled": false,
-      "proot_planned": true,
-      "runtime_implementation": "placeholder",
+      "proot_bundled": true,
+      "release_enabled": false,
+      "runtime_implementation": "signed_runtime_import_install_start_health",
       "upstream_contract_prerequisite": "one-person-lab-app_android_local_host_contract"
     }
   },
   "local_host_runtime_admission": {
     "manifest_schema": "opl_studio_android_runtime.v1",
     "manifest_owner_ref": "https://github.com/gaofeng21cn/opl-studio/blob/main/docs/oci-distribution.md",
-    "source_evidence": "phase0_proves_only_untrusted_app_proot_and_minimal_arm64_guest",
+      "source_evidence": "api35_arm64_avd_signed_studio_import_install_start_health_link_bootstrap_opld_authenticated_first_run_webview_process_cleanup_and_15m_doze_recovery_pass; authenticated_codex_turn_pending",
     "production_activation_requires": [
       "phase_0_go_receipt",
       "canonical_studio_release",
@@ -89,7 +89,7 @@
     "co_shipped_manifest_sha256_is_release_authentication": false
   },
   "wp_1_1_implementation": {
-    "qualification": "source_and_local_build"
+    "qualification": "remote_host_relay_and_mobile_ui_emulator_qualified_with_live_acceptance_open"
   },
   "workspace_storage": {
     "posix_root": "context.filesDir/workspaces",

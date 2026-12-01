@@ -23,6 +23,8 @@ data class Target(val host: String, val harness: String, val thread: String?)
 class CompanionModel(private val repo: LinkRepository) : ViewModel() {
     var pairedHosts by mutableStateOf<List<HostRef>>(emptyList())
         private set
+    var pairedHostsLoaded by mutableStateOf(false)
+        private set
     var selectedHost by mutableStateOf<HostRef?>(null)
         private set
     var selectedHarness by mutableStateOf<Harness?>(null)
@@ -97,6 +99,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
                 }
             }
             if (selectedHost != null) unknown = isUncertain(selectedHost!!.key)
+            pairedHostsLoaded = true
         }
     }
 
@@ -116,6 +119,15 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
             pairedHosts = withContext(Dispatchers.IO) { repo.hosts() }
             if (selectedHost?.key == key) resetSelection()
         }
+    }
+
+    fun localHostStopped() {
+        val key = LinkRepository.LOCAL_HOST_KEY
+        saveDraft()
+        connections.remove(key)?.close()
+        readers.remove(key)?.cancel()
+        caches.remove(key)
+        if (selectedHost?.key == key) resetSelection()
     }
 
     fun signOut() {
@@ -458,7 +470,11 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
                 if (run == generation) {
                     loading = false
                     connection = null
-                    status = "无法连接 " + host.name + "，请确认电脑在线。"
+                    status = if (host.key == LinkRepository.LOCAL_HOST_KEY) {
+                        "请先启动本机 OPL App 节点。"
+                    } else {
+                        "无法连接 " + host.name + "，请确认电脑在线。"
+                    }
                 }
             }
         }
@@ -755,8 +771,8 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
 
     private fun cache(key: String) = caches.computeIfAbsent(key) { repo.threadCache.owner(it) }
     private fun isUncertain(host: String) = uncertain.containsKey(host)
-    private fun draftKey(owner: Target) = "draft:" + owner.host + "|" + owner.harness + "|" + (owner.thread ?: "@new")
-    private fun uncertainKey(host: String) = "unknown:" + host
+    private fun draftKey(owner: Target) = owner.host + ":draft:" + owner.harness + ":" + (owner.thread ?: "@new")
+    private fun uncertainKey(host: String) = "$host:unknown"
 
     fun scrollIdentity() = scrollKey
 

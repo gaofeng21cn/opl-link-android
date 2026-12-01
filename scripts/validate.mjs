@@ -98,6 +98,12 @@ const appBuild = await readFile(path.join(root, 'app/build.gradle.kts'), 'utf8')
 const localRuntimeBinding = /^\s*"localHostImplementation"\(project\(":core:local-runtime"\)\)\s*$/m;
 assert.match(appBuild, localRuntimeBinding);
 assert.doesNotMatch(appBuild.replace(localRuntimeBinding, ''), /:core:local-runtime/);
+assert.match(appBuild, /create\("base"\)[\s\S]*?buildConfigField\("boolean", "LOCAL_HOST_ENABLED", "false"\)/);
+assert.match(appBuild, /create\("localHost"\)[\s\S]*?buildConfigField\("boolean", "LOCAL_HOST_ENABLED", "true"\)/);
+assert.match(appBuild, /buildConfigField\("boolean", "LOCAL_HOST_ENABLED", "false"\)\s*if \(releaseSigningReady\)/,
+  'unqualified localHost release must keep its production runtime gate disabled');
+assert.match(appBuild, /variant\.name == "localHostRelease"\) variant\.enable = false/,
+  'unqualified localHost release must not package its runtime at all');
 for (const file of files.filter(file => file.endsWith('build.gradle.kts') && file !== path.join(root, 'app/build.gradle.kts'))) {
   assert.doesNotMatch(await readFile(file, 'utf8'), /:core:local-runtime/);
 }

@@ -12,18 +12,32 @@ class LinkResponse(val status: Int, val headers: Map<String, String>, val body: 
 class HostError(val status: Int) : IOException("电脑返回 HTTP $status")
 
 /** The connection is bound to exactly one transport epoch. Handles never migrate. */
-class HostConnection internal constructor(
-    private val relay: LinkRelay,
-    private var host: PairedHost,
+class HostConnection private constructor(
+    private val route: LinkRoute,
+    private var host: PairedHost?,
+    private val localHost: LocalHostCredentials?,
 ) : Closeable {
+    internal constructor(route: LinkRoute, host: PairedHost) : this(route, host, null)
+    internal constructor(route: LinkRoute, localHost: LocalHostCredentials) : this(route, null, localHost)
+
     lateinit var capabilities: HostCapabilities
         private set
     var cwd: String? = null
         private set
     private var acceptsGzip = false
     private val closed = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val expectedHostId: String get() = localHost?.hostId ?: host?.ownerId.orEmpty()
+    private val accessToken: String get() = localHost?.token ?: host?.token.orEmpty()
+    private val loopbackPort: Int get() = (route as? LoopbackStudioRoute)?.port ?: LEGACY_LOOPBACK_PORT
+
+    init {
+        require(localHost == null || route is LoopbackStudioRoute) {
+            "Local Host credentials require the direct loopback route"
+        }
+    }
 
     internal fun claim(code: String?): PairedHost {
+        val currentHost = host ?: throw IllegalStateException("本机 Host 不支持远程配对")
         val value = json(if (code == null) "account/claim" else "claim",
             obj("deviceName" to str("OPL Link Android"), "code" to code?.let(::str)))
         require(value.text("schema") == LinkInvokeRequest.SCHEMA)
@@ -32,14 +46,14 @@ class HostConnection internal constructor(
         val token = value.text("token")
         require(token.isNotBlank() && token.length <= 8192 && token.all { it.code in 33..126 })
         val ownerId = owner.text("id")
-        require(ownerId.isNotBlank() && (host.ownerId.isEmpty() || host.ownerId == ownerId))
-        host = host.copy(token = token, ownerId = ownerId, name = owner["name"]?.string ?: host.name)
-        return host
+        require(ownerId.isNotBlank() && (currentHost.ownerId.isEmpty() || currentHost.ownerId == ownerId))
+        host = currentHost.copy(token = token, ownerId = ownerId, name = owner["name"]?.string ?: currentHost.name)
+        return checkNotNull(host)
     }
 
     fun bootstrap(): HostCapabilities {
         val value = json("bootstrap")
-        require(host.ownerId.isNotEmpty() && value["host"]?.text("id") == host.ownerId)
+        require(expectedHostId.isNotEmpty() && value["host"]?.text("id") == expectedHostId)
         capabilities = HostCapabilities.decode(value)
         cwd = value["cwd"]?.string
         acceptsGzip = value["capabilities"]?.items()?.any { it.string == "gzipResponse" } == true
@@ -120,18 +134,23 @@ class HostConnection internal constructor(
         check(!closed.get())
         require(method in setOf("GET", "POST", "PUT", "DELETE", "HEAD", "PATCH"))
         require(route.isNotBlank() && !route.startsWith('/') && '\\' !in route)
-        val target = LoopbackTarget.validate(LoopbackTarget.ORIGIN + LoopbackTarget.PREFIX + route)
-        val path = target.rawPath + (target.rawQuery?.let { "?$it" } ?: "")
+        val path = if (localHost == null) {
+            val target = LoopbackTarget.validate(LoopbackTarget.ORIGIN + LoopbackTarget.PREFIX + route)
+            target.rawPath + (target.rawQuery?.let { "?$it" } ?: "")
+        } else {
+            require('#' !in route && '%' !in route.substringBefore('?'))
+            LoopbackTarget.PREFIX + route
+        }
         val id = UUID.randomUUID().toString()
         val pairs = headers.map { (key, value) ->
             val name = key.lowercase(Locale.ROOT)
-            require(name in setOf("accept", "accept-encoding", "content-type", "if-match", "range"))
+            require(name in setOf("accept", "accept-encoding", "content-type", "if-match"))
             require(value.none { it.isISOControl() })
             JsonValue.Array(listOf(str(name), str(value)))
         }.toMutableList()
-        if (host.token.isNotEmpty() && route !in setOf("claim", "account/claim"))
-            pairs.add(JsonValue.Array(listOf(str("authorization"), str("Bearer " + host.token))))
-        val head = relay.call(obj("op" to str("http.open"), "id" to str(id), "port" to num(43177),
+        if (accessToken.isNotEmpty() && route !in setOf("claim", "account/claim"))
+            pairs.add(JsonValue.Array(listOf(str("authorization"), str("Bearer " + accessToken))))
+        val head = this.route.call(obj("op" to str("http.open"), "id" to str(id), "port" to num(loopbackPort.toLong()),
             "path" to str(path), "method" to str(method), "headers" to JsonValue.Array(pairs),
             "body" to body?.let { str(RemoteWire.base64(it)) }))
         try {
@@ -147,14 +166,14 @@ class HostConnection internal constructor(
             }
             return block(id, status, metadata)
         } finally {
-            if (!closed.get()) runCatching { relay.call(obj("op" to str("close"), "id" to str(id))) }
+            if (!closed.get()) runCatching { this.route.call(obj("op" to str("close"), "id" to str(id))) }
         }
     }
 
     private fun read(id: String, receive: (ByteArray) -> Boolean) {
         do {
             check(!closed.get())
-            val chunk = relay.call(obj("op" to str("http.read"), "id" to str(id)))
+            val chunk = route.call(obj("op" to str("http.read"), "id" to str(id)))
             val data = RemoteWire.decodeBase64(chunk.text("data"))
             require(data.size <= 1024 * 1024)
             val done = chunk["done"]?.boolean ?: throw WireException("Invalid read response")
@@ -162,12 +181,13 @@ class HostConnection internal constructor(
         } while (!done)
     }
 
-    fun evidence(): RemoteTransportEvidence? = relay.evidence()
+    fun evidence(): RemoteTransportEvidence? = route.evidence()
     override fun close() {
-        if (closed.compareAndSet(false, true)) relay.close()
+        if (closed.compareAndSet(false, true)) route.close()
     }
 
     private companion object {
+        const val LEGACY_LOOPBACK_PORT = 43177
         val HEADER_NAME = Regex("[a-z0-9!#$%&'*+.^_`|~-]+")
     }
 }

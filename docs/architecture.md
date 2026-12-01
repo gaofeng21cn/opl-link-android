@@ -1,6 +1,6 @@
 # OPL Link Android 架构蓝图
 
-本文档定义 `opl-link-android` 的模块边界、跨端协议、凭据与会话生命周期。Android 产品主线是通用多 Harness 远程伴侣，电脑端可使用独立 OPL Link Host 或 OPL App 内置 Host。Android 本机 Codex 与平板 Studio 属于需单独通过上游合同和 AVD 运行时资格的可选能力。
+本文档定义 `opl-link-android` 的模块边界、跨端协议、凭据与会话生命周期。Android 统一以 OPL Link 作为产品入口，基础形态是通用多 Harness 远程伴侣，电脑端可使用独立 OPL Link Host 或 OPL App 内置 Host。显式启用的 Android 本机节点作为同一设备列表中的独立 Host，仍需单独通过上游合同和 AVD 运行时资格；平板 Studio 是该本机节点的可选工作台入口。
 
 跨端机器合同权威位于 `one-person-lab-app`：[`app-remote-companion.json`](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion.json)、[`app-remote-companion-wire.json`](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-wire.json)、[`app-remote-companion-internet.json`](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-internet.json) 与 [`app-remote-companion-extensions.json`](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-extensions.json)。本地蓝图清单见 [`contracts/android-blueprint.json`](../contracts/android-blueprint.json)。
 
@@ -124,7 +124,7 @@ flowchart TB
 
 ## 4. 可选 Android 本机节点架构（`:core:local-runtime`）
 
-Android 本机节点合同已由 `one-person-lab-app` 持有。本机节点默认关闭，生产启用至少要求可信分发提供并通过校验的 `opl_studio_android_runtime.v1` manifest、manifest 与产物 SHA-256 一致、完整 Phase 0 Go 回执，以及通过 AVD 资格验收的 `localHost` 构建。Studio owner 已构建 ARM64 Studio 0.1.19 运行时与 manifest，并用合同 pinned Ed25519 SSHSIG 身份验签。`:core:local-runtime` 已实现固定公钥验签、manifest 与归档摘要检查、tar/gzip 路径及 symlink/PAX 校验，模块 JVM 单测已对真实归档完成全量扫描；API 35 ARM64 AVD instrumentation 也通过有效签名接受和篡改拒绝测试。应用内下载/导入、安装与启动路径仍未接入。当前 API 35 AVD 已验证 PRoot guest 内 Node v26.13.1 版本及 HTTPS 可达性，Studio、Codex 完整运行与 Doze 探针仍未完成，完整 Go 探针尚未完成。`DocumentsProvider` 私有工作区读写、目录选择器与符号链接隔离已通过 API 35 ARM64 AVD 验证。
+Android 本机节点合同由 `one-person-lab-app` 持有。本机节点默认关闭，生产启用仍要求可信分发的 `opl_studio_android_runtime.v1` manifest、匹配的产物 SHA-256、完整 Phase 0 Go 回执，以及合格的 `localHost` 构建。Studio owner 已构建 ARM64 Studio 0.1.19 运行时并以合同 pinned Ed25519 SSHSIG 身份验签。`:core:local-runtime` 的固定公钥验签、manifest/归档摘要、tar/gzip 路径及 symlink/PAX 校验均已实现，JVM 单测已扫描真实归档；API 35 ARM64 instrumentation 已覆盖有效签名接受和篡改拒绝。`RuntimeInstallStore`、`RuntimeImportActivity` 与 `AndroidLocalRuntimeManager` 接通了 SAF 导入、应用私有目录安装、启动、health、停止和卸载。2026-12-01，Android 应用已在 API 35 ARM64 AVD 导入并启动真实签名归档，Studio health、`/api/link/bootstrap`、Framework `app.state.get(profile=fast)` 和 Codex app-server 初始化通过。未登录 `account/read` 正确报告需 OpenAI 身份验证；真实 Codex 登录回合、DNS 变化、断网恢复和升级回滚仍待验证。真实归档启停、受限 `/first-run` WebView、通知 Stop、进程清理和 15 分钟 Doze 恢复已通过 AVD 验收。`:DocumentsProvider` 私有工作区、SAF 和符号链接隔离已有 API 35 AVD 覆盖。AVD 证据限定为 `emulator_qualified`，Phase 0 尚无 Go 结论。
 
 ```mermaid
 flowchart LR
@@ -153,7 +153,7 @@ flowchart LR
 
 1. **`LocalHostRuntimeAdapter` 抽象边界**：
    - 定义 `install(manifest)`、`verify()`、`start(config)`、`stop()`、`health()`、`uninstall()` 标准接口；
-   - PRoot 是当前验证的候选运行时路径，不是已获准的生产默认实现。先完成可信 manifest 与产物验证，再通过 Studio 健康检查、Codex 联网与文件操作、`opld` 通信、Doze 恢复等 Phase 0 探针，才可形成 Go 结论并纳入合格构建。
+   - PRoot 是当前已接入并在 API 35 AVD 上启动签名 Studio 归档的本机运行时路径，尚未获准为生产默认实现。Studio health、Link bootstrap、Framework 状态读取、Codex app-server 初始化和 15 分钟 Doze 恢复已通过；Phase 0 Go 仍取决于登录后的真实 Codex 对话、联网与文件操作，以及 DNS 变化、断网恢复和升级回滚验证。
 2. **回环安全隔离**：
    - 本机 `opl-studio` headless 必须绑定 `127.0.0.1:<ephemeral-or-guarded-port>`（严禁监听 `0.0.0.0`）；
    - 每次拉起由客户端生成一次性 CSPRNG token 注入环境，仅允许同一 App 进程内的 `LocalHostClient` 与受控平板 WebView 携带访问，避免手机同机其他 App 越权调用本地 Codex。

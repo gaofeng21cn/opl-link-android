@@ -15,6 +15,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.runtime.collectAsState
+import kotlinx.coroutines.launch
 import cn.onepersonlab.opl.link.protocol.CanonicalDirectory
 import cn.onepersonlab.opl.link.protocol.CanonicalThread
 import cn.onepersonlab.opl.link.protocol.Harness
@@ -53,12 +57,25 @@ fun AppRoot(
     onPairLinkConsumed: () -> Unit,
     shareIntent: Intent? = null,
     onShareIntentConsumed: () -> Unit = {},
+    localRuntimeManager: LocalHostRuntimeManager? = null,
 ) {
     val context = LocalContext.current
-    var showConnections by remember { mutableStateOf(initialLink != null || model.pairedHosts.isEmpty()) }
+    val scope = rememberCoroutineScope()
+    var showConnections by remember { mutableStateOf(initialLink != null) }
     var firstLink by remember(initialLink) { mutableStateOf(initialLink) }
     var showStatus by remember { mutableStateOf(false) }
     var pendingShare by remember { mutableStateOf<Intent?>(null) }
+    var codexSetupDialogOpen by remember { mutableStateOf(false) }
+    val widthClass = currentWindowAdaptiveInfo().windowSizeClass.windowWidthSizeClass
+    val localState = localRuntimeManager?.state?.collectAsState()?.value
+    val canOpenWorkbench = widthClass == WindowWidthSizeClass.EXPANDED && model.selectedHost?.key == LinkRepository.LOCAL_HOST_KEY &&
+        localState?.status == LocalHostRuntimeStatus.RUNNING
+    var workbenchOpen by remember(localRuntimeManager) { mutableStateOf(false) }
+    var workbenchOnboarding by remember(localRuntimeManager) { mutableStateOf(false) }
+    var requestedWorkbenchOnboarding by remember(localRuntimeManager) { mutableStateOf(false) }
+    var localRuntimeWasRunning by remember(localRuntimeManager) {
+        mutableStateOf(localState?.status == LocalHostRuntimeStatus.RUNNING)
+    }
     val currentStatus by rememberUpdatedState(model.status)
 
     LaunchedEffect(initialLink) {
@@ -66,6 +83,35 @@ fun AppRoot(
     }
     LaunchedEffect(shareIntent) { if (shareIntent != null) pendingShare = shareIntent }
     LaunchedEffect(currentStatus) { if (currentStatus != null) showStatus = true }
+    LaunchedEffect(canOpenWorkbench, requestedWorkbenchOnboarding) {
+        if (canOpenWorkbench && requestedWorkbenchOnboarding) {
+            workbenchOnboarding = true
+            workbenchOpen = true
+            requestedWorkbenchOnboarding = false
+        } else if (!canOpenWorkbench) {
+            workbenchOpen = false
+            workbenchOnboarding = false
+        }
+    }
+    LaunchedEffect(localState?.status) {
+        if (localState?.status != LocalHostRuntimeStatus.RUNNING) codexSetupDialogOpen = false
+        val running = localState?.status == LocalHostRuntimeStatus.RUNNING
+        if (localRuntimeWasRunning && !running && model.selectedHost?.key == LinkRepository.LOCAL_HOST_KEY) {
+            model.localHostStopped()
+            model.refreshPairedHosts()
+        }
+        localRuntimeWasRunning = running
+    }
+
+    val openCodexSetup: () -> Unit = {
+        if (widthClass == WindowWidthSizeClass.EXPANDED) {
+            requestedWorkbenchOnboarding = true
+            model.pairedHosts.firstOrNull { it.key == LinkRepository.LOCAL_HOST_KEY }?.let(model::selectHost)
+        } else {
+            codexSetupDialogOpen = true
+        }
+        Unit
+    }
 
     Scaffold(
         topBar = {
@@ -84,6 +130,15 @@ fun AppRoot(
                     }
                 },
                 actions = {
+                    if (canOpenWorkbench) {
+                        TextButton(onClick = { workbenchOpen = !workbenchOpen }) {
+                            Text(if (workbenchOpen) "退出工作台" else "打开完整工作台")
+                        }
+                        if (!workbenchOpen) TextButton(onClick = {
+                            workbenchOnboarding = true
+                            workbenchOpen = true
+                        }) { Text("首次配置") }
+                    }
                     IconButton(onClick = model::refresh, enabled = !model.loading) { Text("↻", style = MaterialTheme.typography.titleLarge) }
                     TextButton(onClick = { showConnections = true }) { Text("连接") }
                 },
@@ -91,7 +146,6 @@ fun AppRoot(
         },
     ) { insets ->
         BoxWithConstraints(Modifier.fillMaxSize().padding(insets)) {
-            val widthClass = currentWindowAdaptiveInfo().windowSizeClass.windowWidthSizeClass
             val compact = widthClass == WindowWidthSizeClass.COMPACT
             val expanded = widthClass == WindowWidthSizeClass.EXPANDED
             val target = model.target
@@ -103,12 +157,24 @@ fun AppRoot(
                         clearIncoming(context)
                         onShareIntentConsumed()
                     }, Modifier.fillMaxSize())
-                } else DirectoryPane(model, model::newConversation, Modifier.fillMaxSize())
+                } else DirectoryPane(
+                    model, model::newConversation, localRuntimeManager, openCodexSetup,
+                    { showConnections = true }, Modifier.fillMaxSize(),
+                )
             } else {
                 val narrow = !expanded
                 Row(Modifier.fillMaxSize()) {
                     HostRail(model.pairedHosts, selected, model::selectHost, narrow)
-                    if (selected == null || target?.thread == null) DirectoryPane(model, model::newConversation, Modifier.fillMaxSize())
+                    if (canOpenWorkbench && workbenchOpen) {
+                        localRuntimeManager?.Workbench({
+                            workbenchOpen = false
+                            workbenchOnboarding = false
+                        }, onboarding = workbenchOnboarding)
+                    }
+                    else if (selected == null || target?.thread == null) DirectoryPane(
+                        model, model::newConversation, localRuntimeManager, openCodexSetup,
+                        { showConnections = true }, Modifier.fillMaxSize(),
+                    )
                     else {
                         ThreadListPane(model, Modifier.width(if (narrow) 286.dp else 310.dp).fillMaxHeight())
                         HorizontalDivider(Modifier.fillMaxHeight().width(1.dp))
@@ -117,6 +183,45 @@ fun AppRoot(
                             clearIncoming(context)
                         onShareIntentConsumed()
                         }, Modifier.weight(1f).fillMaxHeight())
+                    }
+                }
+            }
+        }
+    }
+    if (codexSetupDialogOpen && localRuntimeManager != null) {
+        var stoppingRuntime by remember(localRuntimeManager) { mutableStateOf(false) }
+        Dialog(
+            onDismissRequest = { codexSetupDialogOpen = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+                Column(Modifier.fillMaxSize()) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Codex 首次配置", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                        if (localState?.status == LocalHostRuntimeStatus.RUNNING) {
+                            TextButton(enabled = !stoppingRuntime, onClick = {
+                                stoppingRuntime = true
+                                scope.launch {
+                                    try {
+                                        model.localHostStopped()
+                                        localRuntimeManager.stop()
+                                        model.refreshPairedHosts()
+                                    } finally {
+                                        stoppingRuntime = false
+                                    }
+                                }
+                            }) { Text(if (stoppingRuntime) "正在停止" else "停止本机节点") }
+                        }
+                        TextButton(onClick = { codexSetupDialogOpen = false }) { Text("关闭") }
+                    }
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        localRuntimeManager.Workbench(
+                            onClose = { codexSetupDialogOpen = false },
+                            onboarding = true,
+                        )
                     }
                 }
             }
@@ -174,25 +279,38 @@ private fun HostRail(hosts: List<HostRef>, selected: HostRef?, onSelect: (HostRe
 }
 
 @Composable
-private fun DirectoryPane(model: CompanionModel, onNew: (Harness) -> Unit, modifier: Modifier = Modifier) {
+private fun DirectoryPane(
+    model: CompanionModel,
+    onNew: (Harness) -> Unit,
+    localRuntimeManager: LocalHostRuntimeManager?,
+    openCodexSetup: () -> Unit,
+    openConnections: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     Column(modifier.padding(horizontal = 16.dp)) {
-        HostAndHarnessSelector(model, onNew)
+        HostAndHarnessSelector(model, onNew, localRuntimeManager, openCodexSetup)
         if (model.selectedHost == null) EmptyState(
-            "连接一台电脑", "这里会显示电脑上的 Codex、Antigravity 和 DSH 会话。", "连接电脑", model::refreshPairedHosts,
+            "连接一台电脑", "这里会显示电脑上的 Codex、Antigravity 和 DSH 会话。", "连接电脑", openConnections,
         ) else ThreadListPane(model, Modifier.weight(1f).fillMaxWidth())
     }
 }
 
 @Composable
-private fun HostAndHarnessSelector(model: CompanionModel, onNew: (Harness) -> Unit) {
+private fun HostAndHarnessSelector(
+    model: CompanionModel,
+    onNew: (Harness) -> Unit,
+    localRuntimeManager: LocalHostRuntimeManager?,
+    openCodexSetup: () -> Unit,
+) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val host = model.selectedHost
     Column(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("电脑与 Harness", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             if (host != null) TextButton(onClick = model::refresh, enabled = !model.loading) { Text("刷新") }
         }
-        if (model.pairedHosts.size > 1) {
+        if (model.pairedHosts.size > 1 || (host == null && model.pairedHosts.isNotEmpty())) {
             Row(Modifier.horizontalScroll(rememberScrollState())) {
                 model.pairedHosts.forEach { ref ->
                     FilterChip(host?.key == ref.key, { model.selectHost(ref) }, label = { Text(ref.name) })
@@ -212,6 +330,7 @@ private fun HostAndHarnessSelector(model: CompanionModel, onNew: (Harness) -> Un
         if (localWorkspace) OutlinedButton(onClick = {
             context.startActivity(Intent().setClassName(context, "cn.onepersonlab.opl.link.runtime.WorkspaceActivity"))
         }) { Text("本机工作区") }
+        localRuntimeManager?.let { LocalRuntimeCard(it, scope, model, openCodexSetup) }
         if (host == null) return@Column
         if (model.harnesses.isEmpty() && model.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         model.harnesses.forEach { harness ->
@@ -234,6 +353,66 @@ private fun HostAndHarnessSelector(model: CompanionModel, onNew: (Harness) -> Un
         }
         model.status?.let {
             if (!model.unknown) Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun LocalRuntimeCard(
+    manager: LocalHostRuntimeManager,
+    scope: kotlinx.coroutines.CoroutineScope,
+    model: CompanionModel,
+    openCodexSetup: () -> Unit,
+) {
+    val context = LocalContext.current
+    val snapshot by manager.state.collectAsState()
+    var busy by remember(manager) { mutableStateOf(false) }
+
+    LaunchedEffect(manager) { manager.refresh() }
+    Card(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("本机节点 / Linux 运行时", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                Text(snapshot.status.label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            snapshot.version?.let { Text("版本 $it", style = MaterialTheme.typography.labelSmall) }
+            Text(snapshot.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (snapshot.status == LocalHostRuntimeStatus.NOT_INSTALLED || snapshot.status == LocalHostRuntimeStatus.FAILED) {
+                    OutlinedButton(enabled = !busy, onClick = {
+                        context.startActivity(Intent().setClassName(context, "cn.onepersonlab.opl.link.runtime.RuntimeImportActivity"))
+                    }) { Text("导入运行时") }
+                }
+                if (snapshot.status == LocalHostRuntimeStatus.RUNNING) {
+                    OutlinedButton(enabled = !busy, onClick = openCodexSetup) { Text("配置 Codex") }
+                    OutlinedButton(enabled = !busy, onClick = {
+                        busy = true
+                        scope.launch {
+                            try {
+                                model.localHostStopped()
+                                manager.stop()
+                                model.refreshPairedHosts()
+                            } finally { busy = false }
+                        }
+                    }) { Text("停止") }
+                } else if (snapshot.canStart) {
+                    Button(enabled = !busy, onClick = {
+                        busy = true
+                        scope.launch {
+                            try {
+                                manager.start()
+                                model.refreshPairedHosts()
+                            } finally { busy = false }
+                        }
+                    }) { Text("启动本机节点") }
+                }
+                OutlinedButton(enabled = !busy, onClick = {
+                    busy = true
+                    scope.launch {
+                        try { manager.refresh() } finally { busy = false }
+                    }
+                }) { Text("重新检查") }
+            }
         }
     }
 }

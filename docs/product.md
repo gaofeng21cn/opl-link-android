@@ -8,7 +8,7 @@ OPL Link Android 面向手机、折叠屏和平板。电脑可以运行独立 OP
 - **多 Harness 目录**：按电脑、项目与 Harness 浏览。线程、草稿、缓存和待处理请求按账号、主机与 Harness 隔离。根据 `bootstrap.harnesses`、能力列表、在线状态及线程的 `readOnly` 显示操作。Antigravity Desktop 可监看，可显式接力到可写的 CLI；旧版 Studio 使用其顶层能力。
 - **移动加载**：与支持该增量功能的 Host 协商后，先读取最近轮次，向上翻页，按 revision 回读，点开截断过程项才读取全文，并协商 gzip 压缩。旧版 Studio Host 继续使用原有目录与线程读取能力。加密读穿缓存按 `accountScope | hostDeviceId | harnessId | canonicalThreadId` 隔离，并在解除配对、账号退出时清理。
 - **备用扫码配对**：保留桌面生成 120 秒有效一次性二维码/链接（`opllink://pair?...`）、手机扫码并核对电脑公钥指纹后连接的备用入口。
-- **可选 Android 本机 Codex 节点与平板工作台**：上游 Android 本机节点合同已生效。生产启用还须有可信分发的已验证运行时 manifest、匹配的 SHA-256、完整 Phase 0 Go 回执，以及 ARM64 AVD 上通过资格验收的 `localHost` 构建。当前 API 35 AVD 已通过 PRoot guest 内 Node v26.13.1 版本及 HTTPS 探针，Studio、Codex 完整运行和 Doze 验收仍待完成，Phase 0 尚无 Go 结论。该节点使用独立的 `hostDeviceId`、`CODEX_HOME`、历史和权限，本机运行时也不作为远程伴侣交付前置条件。
+- **可选 Android 本机 Codex 节点与平板工作台**：上游 Android 本机节点合同已生效。真实签名 Studio 0.1.19 ARM64 归档已由 Android 应用在 API 35 AVD 完成导入、验签、安装、启动和 health；Link bootstrap、Framework `app.state.get(profile=fast)`、Codex app-server 初始化、鉴权 `/first-run` WebView 渲染、通知停止、进程清理和 15 分钟 Doze 恢复均通过。未登录的 `account/read` 正确要求 OpenAI 身份验证，真实对话仍需在 Studio `/first-run` 登录。Phase 0 尚无 Go 结论，生产启用仍要求可信 manifest、匹配的 SHA-256、完整 Phase 0 Go 回执，以及合格的 `localHost` 构建。该节点使用独立的 `hostDeviceId`、`CODEX_HOME`、历史和权限，本机运行时也不作为远程伴侣交付前置条件。
 
 ## 2. 对话、审批与文件交付闭环
 

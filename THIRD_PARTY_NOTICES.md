@@ -40,4 +40,16 @@ The [version catalog](gradle/libs.versions.toml) pins direct dependencies and pl
 | Android Gradle Plugin | 8.10.1 | Android build tooling. [Apache 2.0](licenses/Apache-2.0.txt) |
 | JUnit and Hamcrest Core | 4.13.2 and 1.3 | JVM tests only. [EPL 1.0](licenses/JUnit-EPL-1.0.txt) and [BSD 3-Clause](licenses/Hamcrest-BSD-3-Clause.txt) |
 
-The dependency graph supports cryptography, Android UI and build verification. The `:core:local-runtime` Android library is wired only into the `localHost` flavor and contains the private-workspace bridge plus the signed runtime artifact verifier. Runtime download, installation, and launch are not yet integrated.
+The dependency graph supports cryptography, Android UI and build verification. The `:core:local-runtime` Android library is wired only into the `localHost` flavor and contains the private-workspace bridge, signed runtime artifact verifier, SAF importer, and PRoot lifecycle owner. The installed runtime remains gated by the Phase 0 Studio/Codex/Framework/Doze qualification described in the delivery plan.
+
+## LocalHost PRoot launcher
+
+The `localHost` flavor contains the ARM64 PRoot launcher and its native dependencies from the Termux main repository. These files are copied by [`scripts/local-runtime/prepare-proot-libs.sh`](scripts/local-runtime/prepare-proot-libs.sh), with each Debian archive verified against the pinned SHA-256 before extraction. The Android app never downloads these files.
+
+| Component | Pinned archive | License |
+| --- | --- | --- |
+| PRoot 5.1.107.102 | `proot_5.1.107.102_aarch64.deb` · `10a394b585c2fc2b2c8502544f4e5f1be581dc8bfff79e8ba62f16207423e030` | GPL-2.0-or-later · [`licenses/Termux-Proot-GPL-2.0.txt`](licenses/Termux-Proot-GPL-2.0.txt) |
+| talloc 2.5.0 | `libtalloc_2.5.0_aarch64.deb` · `556591f43bb773ad8777e1a29522640866a55f95dab71914418b94a8c58ad5a7` | LGPL-3.0-or-later · [`licenses/Termux-LGPL-3.0.txt`](licenses/Termux-LGPL-3.0.txt) |
+| android-shmem 0.7 | `libandroid-shmem_0.7_aarch64.deb` · `0da3a24d558b93c92bcf8d611e0826a99ff96e396b148e6cdf33b47c47c57ff6` | BSD-3-Clause · [`licenses/Termux-BSD-3-Clause.txt`](licenses/Termux-BSD-3-Clause.txt) |
+
+The committed ARM64 files are verified again by the APK checker for AArch64 and 16 KiB-compatible ELF LOAD segments.

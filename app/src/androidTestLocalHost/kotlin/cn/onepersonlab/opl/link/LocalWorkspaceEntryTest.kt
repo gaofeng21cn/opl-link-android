@@ -20,6 +20,8 @@ class LocalWorkspaceEntryTest {
     fun localWorkspaceIsAvailableWithoutPairedHost() {
         compose.onAllNodesWithText("连接电脑")[0].performTouchInput { swipeDown() }
         compose.waitForIdle()
+        compose.onNodeWithText("本机节点 / Linux 运行时").assertIsDisplayed()
+        compose.onNodeWithText("未安装").assertIsDisplayed()
 
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val monitor = instrumentation.addMonitor(

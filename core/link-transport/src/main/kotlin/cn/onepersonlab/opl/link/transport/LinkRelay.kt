@@ -20,7 +20,7 @@ internal class LinkRelay(
     private val attempt: LinkRouteAttempt = LinkRouteAttempt.RELAY,
     private val context: Context? = null,
     private val triedDirect: Boolean = false,
-) : WebSocketListener(), Closeable {
+) : WebSocketListener(), LinkRoute {
     private val client = client.newBuilder().followRedirects(false).followSslRedirects(false)
         .retryOnConnectionFailure(false).pingInterval(25, TimeUnit.SECONDS).build()
     private enum class Phase { NEW, HELLO, CONNECTING, RTC, HANDSHAKE, READY, CLOSED }
@@ -204,7 +204,7 @@ internal class LinkRelay(
         }
     }
 
-    fun call(params: JsonValue): JsonValue {
+    override fun call(params: JsonValue): JsonValue {
         val id = UUID.randomUUID().toString()
         val reply = CompletableFuture<JsonValue>()
         synchronized(this) {
@@ -226,7 +226,7 @@ internal class LinkRelay(
         catch (error: Exception) { close(); throw error }
     }
 
-    @Synchronized fun evidence(): RemoteTransportEvidence? {
+    @Synchronized override fun evidence(): RemoteTransportEvidence? {
         val path = selected ?: return null
         if (phase != Phase.READY) return null
         return RemoteTransportEvidence(path, bytesOut, bytesIn, selectedPair?.localType, selectedPair?.remoteType,

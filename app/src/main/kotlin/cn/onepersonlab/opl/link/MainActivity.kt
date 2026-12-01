@@ -11,10 +11,14 @@ import cn.onepersonlab.opl.link.transport.LinkRepository
 import cn.onepersonlab.opl.link.ui.AppRoot
 import cn.onepersonlab.opl.link.ui.CompanionModel
 import cn.onepersonlab.opl.link.ui.OplLinkTheme
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
-    private val repository by lazy { LinkRepository(applicationContext) }
+    private val app get() = application as LinkApplication
+    private val repository get() = app.repository
     private val model by viewModels<CompanionModel> { LinkModelFactory(repository) }
+    private val localRuntimeManager get() = app.localRuntimeManager
     private var pairingLink: String? = null
     private var externalShare: Intent? = null
 
@@ -33,6 +37,7 @@ class MainActivity : ComponentActivity() {
                     onPairLinkConsumed = { pairingLink = null },
                     shareIntent = externalShare,
                     onShareIntentConsumed = { externalShare = null },
+                    localRuntimeManager = localRuntimeManager,
                 )
             }
         }
@@ -44,6 +49,18 @@ class MainActivity : ComponentActivity() {
         pairingLink = intent.dataString.takeIf(::isPairLink)
         externalShare = intent.takeIf(::isShareIntent)?.let(::copyShareIntent)
         intent.data = null
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val runtime = localRuntimeManager ?: return
+        lifecycleScope.launch {
+            runtime.refresh()
+            if (runtime.state.value.status != cn.onepersonlab.opl.link.ui.LocalHostRuntimeStatus.RUNNING) {
+                model.localHostStopped()
+                model.refreshPairedHosts()
+            }
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

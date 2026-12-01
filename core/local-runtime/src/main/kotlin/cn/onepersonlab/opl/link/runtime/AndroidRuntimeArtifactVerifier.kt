@@ -8,6 +8,7 @@ import org.bouncycastle.crypto.signers.Ed25519Signer
 import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
+import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.security.MessageDigest
@@ -56,6 +57,86 @@ object AndroidRuntimeArtifactVerifier {
         }
         archive.inputStream().use { input -> verifyTarGzip(input, manifest) }
         return VerifiedRuntime(manifest, archive.canonicalFile)
+    }
+
+    /**
+     * Extracts an archive that has already passed [verify] into a new private directory.
+     * The archive is parsed again while writing so a caller cannot substitute a different
+     * file between verification and installation. Every parent is checked for symlinks.
+     */
+    fun extract(verified: VerifiedRuntime, destination: File) {
+        require(!destination.exists()) { "Runtime destination already exists" }
+        require(destination.mkdirs() && destination.isDirectory) { "Cannot create runtime destination" }
+        try {
+            verified.archive.inputStream().use { input ->
+                GZIPInputStream(input.buffered(), 64 * 1024).use { gzip ->
+                    val tar = TarReader(gzip, verified.manifest.rootfsBytes)
+                    var pendingPax: PaxOverrides? = null
+                    while (true) {
+                        val block = tar.readBlockOrEnd() ?: break
+                        val header = parseHeader(block, pendingPax)
+                        if (header.type == PAX_LOCAL) {
+                            require(pendingPax == null) { "Consecutive runtime PAX headers are unsupported" }
+                            pendingPax = parsePaxOverrides(tar.readEntry(header.size))
+                            tar.skipPadding(header.size)
+                            continue
+                        }
+                        val path = normalizeTarPath(pendingPax?.path ?: header.path, header.type)
+                        val linkTarget = pendingPax?.linkTarget ?: header.linkTarget
+                        require(pendingPax?.linkTarget == null || header.type == SYMBOLIC_LINK) {
+                            "Runtime PAX link target is attached to a non-symlink entry"
+                        }
+                        val output = safeOutput(destination, path)
+                        when (header.type) {
+                            REGULAR_FILE -> {
+                                require(output.parentFile?.let(::ensureDirectory) == true)
+                                output.outputStream().use { tar.copyEntry(header.size, it) }
+                                applyArchiveMode(output, header.mode)
+                            }
+                            DIRECTORY -> {
+                                require(header.size == 0L) { "Runtime directory entry has file data" }
+                                require(ensureDirectory(output))
+                                applyArchiveMode(output, header.mode)
+                            }
+                            SYMBOLIC_LINK -> {
+                                require(header.size == 0L) { "Runtime symlink entry has file data" }
+                                validateSymlinkTarget(path, linkTarget)
+                                require(output.parentFile?.let(::ensureDirectory) == true)
+                                require(!output.exists() && !java.nio.file.Files.isSymbolicLink(output.toPath())) {
+                                    "Runtime extraction target already exists"
+                                }
+                                java.nio.file.Files.createSymbolicLink(output.toPath(), java.nio.file.Path.of(linkTarget))
+                            }
+                            else -> throw WireException("Unsupported runtime archive entry type")
+                        }
+                        tar.skipPadding(header.size)
+                        pendingPax = null
+                    }
+                    require(pendingPax == null) { "Runtime tar ends after a PAX header" }
+                    require(tar.expandedBytes == verified.manifest.rootfsBytes) {
+                        "Expanded runtime archive length does not match its signed manifest"
+                    }
+                }
+            }
+        } catch (error: Throwable) {
+            deleteRuntimeTree(destination.toPath())
+            throw error
+        }
+    }
+
+    private fun safeOutput(root: File, path: String): File {
+        val relative = java.nio.file.Path.of(path)
+        require(!relative.isAbsolute && relative.none { it.toString() in setOf("", ".", "..") })
+        val output = root.toPath().resolve(relative).normalize().toFile()
+        require(output.toPath().startsWith(root.toPath()) && output != root)
+        return output
+    }
+
+    private fun ensureDirectory(directory: File): Boolean {
+        if (directory.exists()) return directory.isDirectory && !java.nio.file.Files.isSymbolicLink(directory.toPath())
+        val parent = directory.parentFile ?: return false
+        if (!ensureDirectory(parent)) return false
+        return directory.mkdir()
     }
 
     internal fun verifySignedManifest(manifestBytes: ByteArray, signatureBytes: ByteArray): Manifest {
@@ -211,7 +292,13 @@ object AndroidRuntimeArtifactVerifier {
         require(verifier.verifySignature(rawSignature)) { "Runtime manifest SSHSIG is invalid" }
     }
 
-    private data class TarHeader(val path: String, val type: Int, val size: Long, val linkTarget: String)
+    private data class TarHeader(
+        val path: String,
+        val type: Int,
+        val size: Long,
+        val mode: Long,
+        val linkTarget: String,
+    )
     private data class PaxOverrides(val path: String?, val linkTarget: String?)
 
     private fun parseHeader(block: ByteArray, pendingPax: PaxOverrides?): TarHeader {
@@ -228,10 +315,11 @@ object AndroidRuntimeArtifactVerifier {
             val prefix = tarText(block, 345, 155)
             normalizeTarPath(if (prefix.isEmpty()) name else "$prefix/$name", type)
         }
+        val mode = octal(block, 100, 8)
         val size = octal(block, 124, 12)
         require(size >= 0 && size <= ROOTFS_LIMIT) { "Runtime tar member exceeds the size limit" }
         val target = if (type == SYMBOLIC_LINK && pendingPax?.linkTarget == null) tarText(block, 157, 100) else ""
-        return TarHeader(path, type, size, target)
+        return TarHeader(path, type, size, mode, target)
     }
 
     private fun normalizeTarPath(path: String, type: Int): String {
@@ -308,6 +396,20 @@ object AndroidRuntimeArtifactVerifier {
     private fun safeGuestPath(path: String): Boolean {
         if (path.isEmpty() || path.startsWith('/') || '\\' in path || '\u0000' in path) return false
         return path.split('/').all { it.isNotEmpty() && it != "." && it != ".." }
+    }
+
+    private fun applyArchiveMode(file: File, mode: Long) {
+        val permissions = (mode and 0x1ff).toInt()
+        val chmod = runCatching {
+            val os = Class.forName("android.system.Os")
+            os.getMethod("chmod", String::class.java, Int::class.javaPrimitiveType)
+                .invoke(null, file.absolutePath, permissions)
+        }
+        if (chmod.isFailure) {
+            if ((mode and EXECUTE_MODE_MASK) != 0L) {
+                require(file.setExecutable(true, false)) { "Cannot set runtime file executable permission" }
+            }
+        }
     }
 
     private fun tarText(block: ByteArray, offset: Int, length: Int): String {
@@ -450,6 +552,18 @@ object AndroidRuntimeArtifactVerifier {
             }
         }
 
+        fun copyEntry(size: Long, output: OutputStream) {
+            var remaining = size
+            val buffer = ByteArray(64 * 1024)
+            while (remaining > 0) {
+                val count = minOf(buffer.size.toLong(), remaining).toInt()
+                readFully(buffer, 0, count)
+                output.write(buffer, 0, count)
+                remaining -= count
+                addExpanded(count.toLong())
+            }
+        }
+
         fun readEntry(size: Long): ByteArray {
             require(size in 1..MAX_PAX_HEADER_BYTES.toLong()) { "Runtime PAX header exceeds the size limit" }
             val bytes = ByteArray(size.toInt())
@@ -485,4 +599,5 @@ object AndroidRuntimeArtifactVerifier {
     private const val SYMBOLIC_LINK = '2'.code
     private const val DIRECTORY = '5'.code
     private const val PAX_LOCAL = 'x'.code
+        private const val EXECUTE_MODE_MASK = 0b001_001_001L
 }

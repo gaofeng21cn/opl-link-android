@@ -13,7 +13,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /** Each enrollment has its own transport identity, pinned Host key, bearer and state. */
-class LinkRepository(context: Context) {
+class LinkRepository(context: Context, private val localHostEnabled: Boolean = false) {
     private val app = context.applicationContext
     internal val ok = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
         .retryOnConnectionFailure(false).authenticator(Authenticator.NONE)
@@ -21,6 +21,7 @@ class LinkRepository(context: Context) {
     internal val vault = LinkVault(app)
     val threadCache = ThreadCache(app, vault)
     val account: GatewayAccount by lazy { GatewayAccount(this) }
+    @Volatile private var localHostPort: Int? = null
 
     fun uiState(key: String): JsonValue? = vault.get(uiKey(key))
     fun putUiState(key: String, value: JsonValue) = vault.put(uiKey(key), value)
@@ -30,9 +31,61 @@ class LinkRepository(context: Context) {
         return "ui:$key"
     }
 
-    fun hosts(): List<HostRef> = vault.keys().asSequence().filter { it.startsWith("host:") }
-        .mapNotNull(::load).filter { it.token.isNotEmpty() }.map { HostRef(it.key, it.name) }
-        .sortedWith(compareBy(HostRef::name, HostRef::key)).toList()
+    fun hosts(): List<HostRef> {
+        val remote = vault.keys().asSequence()
+            .filter { it.startsWith("host:") && it != LOCAL_HOST_KEY }
+            .mapNotNull(::load)
+            .filter { it.token.isNotEmpty() }
+            .map { HostRef(it.key, it.name) }
+            .toList()
+        val local = localHostAccess()?.let { HostRef(LOCAL_HOST_KEY, it.name) }
+        return (remote + listOfNotNull(local)).sortedWith(compareBy(HostRef::name, HostRef::key))
+    }
+
+    /** Returns the local node's encrypted-at-rest bearer only to the local runtime bridge. */
+    fun localHostAccess(): LocalHostCredentials? {
+        if (!localHostEnabled) return null
+        val value = vault.get(LOCAL_HOST_KEY) ?: return null
+        require(value.text("schema") == LOCAL_HOST_SCHEMA)
+        val credentials = LocalHostCredentials(
+            hostId = value.text("hostId"),
+            name = value.text("name"),
+            token = value.text("token"),
+            deviceId = value.text("deviceId"),
+        )
+        validateLocalHostCredentials(credentials)
+        return credentials
+    }
+
+    /** The ephemeral port is held in memory because the Studio server chooses it at each start. */
+    fun activateLocalHost(credentials: LocalHostCredentials, port: Int): HostRef {
+        check(localHostEnabled) { "This build does not include the local OPL App runtime." }
+        require(port in 1..65535)
+        validateLocalHostCredentials(credentials)
+        synchronized(lock(LOCAL_HOST_KEY)) {
+            val previous = localHostAccess()
+            require(previous == null || previous.hostId == credentials.hostId) {
+                "The local OPL App identity changed. Remove the existing local host before replacing it."
+            }
+            vault.put(LOCAL_HOST_KEY, obj(
+                "schema" to str(LOCAL_HOST_SCHEMA),
+                "hostId" to str(credentials.hostId),
+                "name" to str(credentials.name),
+                "token" to str(credentials.token),
+                "deviceId" to str(credentials.deviceId),
+            ))
+            localHostPort = port
+        }
+        return HostRef(LOCAL_HOST_KEY, credentials.name)
+    }
+
+    fun deactivateLocalHost() {
+        if (!localHostEnabled) return
+        synchronized(lock(LOCAL_HOST_KEY)) {
+            localHostPort = null
+            active.remove(LOCAL_HOST_KEY)?.close()
+        }
+    }
 
     fun fingerprint(raw: String): String {
         val pin = RemoteWire.decodeBase64Url(PairingLink.parse(raw).hostIdentityKey)
@@ -103,6 +156,7 @@ class LinkRepository(context: Context) {
     }
 
     fun connect(key: String): HostConnection = synchronized(lock(key)) {
+        if (key == LOCAL_HOST_KEY) return@synchronized connectLocalHost()
         val host = load(key) ?: throw IOException("电脑配对不存在。")
         require(host.token.isNotEmpty()) { "请重新授权这台电脑。" }
         val authorized = authorized(host)
@@ -139,7 +193,7 @@ class LinkRepository(context: Context) {
     /** Sign-out ends account sessions while keeping the device identity bound to its original Host. */
     internal fun endDiscoveredSessions(scope: String) {
         var failure: IOException? = null
-        for (key in vault.keys().filter { it.startsWith("host:") }) {
+        for (key in vault.keys().filter { it.startsWith("host:") && it != LOCAL_HOST_KEY }) {
             synchronized(lock(key)) {
                 val host = load(key) ?: return@synchronized
                 if (host.scope != scope || !host.discovered) return@synchronized
@@ -163,7 +217,12 @@ class LinkRepository(context: Context) {
     }
 
     /** Explicit removal also revokes the Relay grant, including when the computer is offline. */
-    fun forget(key: String) = synchronized(lock(key)) {
+    fun forget(key: String) {
+        if (key == LOCAL_HOST_KEY) {
+            forgetLocalHost()
+            return
+        }
+        synchronized(lock(key)) {
         val host = load(key) ?: return@synchronized
         active.remove(key)?.close()
         var failure: Exception? = null
@@ -188,9 +247,63 @@ class LinkRepository(context: Context) {
             clearUiState(key)
         }
         if (failure != null) throw IOException("本机连接已移除，远程撤销结果待确认。", failure)
+        }
     }
 
     private fun open(host: PairedHost) = HostConnection(LinkRtcRoutes.connect(app, ok, host), host)
+
+    private fun connectLocalHost(): HostConnection {
+        check(localHostEnabled) { "This build does not include the local OPL App runtime." }
+        val credentials = localHostAccess() ?: throw IOException("本机 OPL App 尚未完成授权。")
+        val port = localHostPort ?: throw IOException("请先启动本机 OPL App 内核。")
+        active.remove(LOCAL_HOST_KEY)?.close()
+        val connection = HostConnection(LoopbackStudioRoute(ok, port), credentials)
+        try {
+            val capabilities = connection.bootstrap()
+            require(capabilities.name == credentials.name || capabilities.name.isNotBlank())
+            active[LOCAL_HOST_KEY] = connection
+            return connection
+        } catch (error: Exception) {
+            connection.close()
+            throw error
+        }
+    }
+
+    private fun forgetLocalHost() = synchronized(lock(LOCAL_HOST_KEY)) {
+        check(localHostEnabled) { "This build does not include the local OPL App runtime." }
+        val credentials = localHostAccess() ?: return@synchronized
+        active.remove(LOCAL_HOST_KEY)?.close()
+        val port = localHostPort
+        if (port == null) {
+            clearLocalHostState()
+            return@synchronized
+        }
+        try {
+            HostConnection(LoopbackStudioRoute(ok, port), credentials).use { connection ->
+                val reply = connection.exchange("disconnect", "POST", RemoteWire.encode(obj()),
+                    mapOf("content-type" to "application/json"))
+                if (reply.status !in 200..299) throw HostError(reply.status)
+            }
+        } finally {
+            clearLocalHostState()
+        }
+    }
+
+    private fun clearLocalHostState() {
+        localHostPort = null
+        vault.remove(LOCAL_HOST_KEY)
+        threadCache.clear(LOCAL_HOST_KEY)
+        clearUiState(LOCAL_HOST_KEY)
+    }
+
+    private fun validateLocalHostCredentials(credentials: LocalHostCredentials) {
+        require(credentials.hostId.isNotBlank() && credentials.hostId.length <= 128 && credentials.hostId.none { it.isISOControl() })
+        require(credentials.name.isNotBlank() && credentials.name.length <= 80 && credentials.name.none { it.isISOControl() })
+        require(RemoteWire.decodeBase64Url(credentials.token).size == 32)
+        require(credentials.deviceId.isNotBlank() && credentials.deviceId.length == 36 && runCatching {
+            java.util.UUID.fromString(credentials.deviceId).toString() == credentials.deviceId.lowercase()
+        }.getOrDefault(false))
+    }
 
     private fun clearUiState(hostKey: String) {
         vault.keys().filter { it.startsWith("ui:$hostKey:") }.forEach(vault::remove)
@@ -225,6 +338,8 @@ class LinkRepository(context: Context) {
         IOException(if (status == 410) "配对链接已过期，请在电脑上重新生成。" else "连接服务未接受请求（HTTP $status）。")
 
     companion object {
+        const val LOCAL_HOST_KEY = "host:local"
+        private const val LOCAL_HOST_SCHEMA = "opl_link_android_local_host.v1"
         private const val DEVICE_NAME = "OPL Link Android"
         // More than one Android component can briefly own a repository during recreation.
         private val locks = Array(64) { Any() }
