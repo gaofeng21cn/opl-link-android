@@ -56,6 +56,8 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         private set
     var canConfirm by mutableStateOf(false)
         private set
+    var showArchived by mutableStateOf(false)
+        private set
 
     private val connections = ConcurrentHashMap<String, HostConnection>()
     private val caches = ConcurrentHashMap<String, HostThreadCache>()
@@ -82,6 +84,17 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         }
 
     val writable: Boolean get() = canWrite && detail?.readOnly != true
+
+    val canArchiveActiveThread: Boolean
+        get() {
+            val active = target ?: return false
+            val thread = detail ?: return false
+            val hostConnection = connection ?: return false
+            val harness = harnesses.singleOrNull { it.id == active.harness } ?: return false
+            return !busy && !unknown && harness.online &&
+                hostConnection.capabilities.harnesses.any { it.id == harness.id } &&
+                harness.supports(LinkInvokeMethod.setArchived, thread)
+        }
 
     fun refreshPairedHosts() {
         viewModelScope.launch {
@@ -159,6 +172,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         selectedHost = host
         selectedHarness = null
         target = null
+        showArchived = false
         connection = null
         capabilities = null
         harnesses = emptyList()
@@ -381,19 +395,30 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         }
     }
 
+    fun toggleShowArchived() {
+        showArchived = !showArchived
+        if (target?.thread != null) {
+            saveDraft()
+            target = selectedHarness?.let { Target(selectedHost?.key.orEmpty(), it.id, null) }
+            detail = null
+        }
+        listThreads()
+    }
+
     fun archive() {
         val active = target ?: return
         val thread = detail ?: return
-        val harness = selectedHarness ?: return
         val hostConnection = connection ?: return
-        if (!canWrite || !harness.supports(LinkInvokeMethod.setArchived, thread)) return
+        if (!canArchiveActiveThread) return
+        val nextArchived = !thread.archived && thread.snapshot["archived"]?.boolean != true
         mutate(LinkInvokeMethod.setArchived, active, generation, onSuccess = {
             target = Target(active.host, active.harness, null)
             detail = null
+            status = if (nextArchived) "对话已归档。" else "对话已恢复。"
             listThreads()
         }) { requestId, _ ->
             hostConnection.invoke(LinkInvokeMethod.setArchived, payload(active, thread.canonicalThreadId,
-                "archived" to JsonValue.Bool(true), "confirmed" to JsonValue.Bool(true)), requestId)
+                "archived" to JsonValue.Bool(nextArchived), "confirmed" to JsonValue.Bool(true)), requestId)
         }
     }
 
@@ -489,8 +514,11 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         status = "已连接 " + active.capabilities.name
         loading = false
         viewModelScope.launch {
+            val requestedArchived = showArchived
             val directory = withContext(Dispatchers.IO) { cache(host.key).directory() }
-            if (run == generation && directory != null) threads = CanonicalDirectory.decode(directory)
+            if (run == generation && directory != null && !requestedArchived) {
+                threads = CanonicalDirectory.decode(directory).filter { !it.archived }
+            }
             listThreads()
             listPending()
         }
@@ -502,6 +530,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         val harness = selectedHarness
         val groupKey = harness?.let { harnessGroupKey(it.id) }
         val requestHarnessId = harness?.id?.takeUnless { active.capabilities.legacyStudio || groupKey == "antigravity" }
+        val requestedArchived = showArchived
         val run = generation
         loading = true
         viewModelScope.launch {
@@ -509,12 +538,17 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
                 val result = withContext(Dispatchers.IO) {
                     active.invoke(LinkInvokeMethod.listThreads, obj(
                         "harnessId" to requestHarnessId?.let(::str),
+                        "archived" to JsonValue.Bool(requestedArchived),
                         "limit" to num(100),
                     ))
                 }
-                if (run != generation || active !== connection) return@launch
-                withContext(Dispatchers.IO) { cache(host.key).saveDirectory(result) }
-                threads = CanonicalDirectory.decode(result).filter { groupKey == null || harnessGroupKey(it.harnessId) == groupKey }
+                if (run != generation || active !== connection || requestedArchived != showArchived) return@launch
+                if (!requestedArchived) {
+                    withContext(Dispatchers.IO) { cache(host.key).saveDirectory(result) }
+                }
+                threads = CanonicalDirectory.decode(result).filter {
+                    it.archived == requestedArchived && (groupKey == null || harnessGroupKey(it.harnessId) == groupKey)
+                }
                 loading = false
                 if (unknown && target?.thread == null) canConfirm = true
             } catch (cancelled: CancellationException) {

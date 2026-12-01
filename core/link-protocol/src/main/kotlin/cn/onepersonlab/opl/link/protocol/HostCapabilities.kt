@@ -9,7 +9,7 @@ data class Harness(
 ) {
     fun supports(method: LinkInvokeMethod, thread: CanonicalThread? = null): Boolean =
         online && method.name in capabilities && (thread == null || thread.harnessId == id) &&
-            (!method.mutates || (writable && thread?.readOnly != true))
+            (!method.mutates || method == LinkInvokeMethod.setArchived || (writable && thread?.readOnly != true))
 }
 
 data class HostCapabilities(val name: String, val harnesses: List<Harness>, val legacyStudio: Boolean) {

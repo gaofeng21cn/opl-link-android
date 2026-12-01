@@ -154,14 +154,14 @@ internal fun ConversationPane(
     }
 
     if (archive && thread != null) {
-        val archived = thread.snapshot["archived"]?.boolean == true
+        val archived = thread.archived || thread.snapshot["archived"]?.boolean == true
         AlertDialog(
             onDismissRequest = { archive = false },
             title = { Text(if (archived) "恢复会话" else "归档会话") },
             text = { Text("此操作会直接更新电脑上的会话状态。") },
             confirmButton = {
                 TextButton(
-                    enabled = model.canWrite && !model.busy && harness?.supports(LinkInvokeMethod.setArchived, thread) == true,
+                    enabled = model.canArchiveActiveThread,
                     onClick = { model.archive(); archive = false },
                 ) { Text(if (archived) "恢复" else "归档") }
             },
@@ -199,7 +199,10 @@ private fun ConversationHeader(
                     TextButton(onClick = onRename, enabled = model.canWrite && !model.busy) { Text("重命名") }
                 }
                 if (harness.supports(LinkInvokeMethod.setArchived, thread)) {
-                    TextButton(onClick = onArchive, enabled = model.canWrite && !model.busy) { Text("归档") }
+                    val archived = thread.archived || thread.snapshot["archived"]?.boolean == true
+                    TextButton(onClick = onArchive, enabled = model.canArchiveActiveThread) {
+                        Text(if (archived) "恢复" else "归档")
+                    }
                 }
                 if (thread.readOnly && connection.capabilities.harnesses.any {
                         it.id == "antigravity-cli" && "handoffFromReadOnly" in it.capabilities
