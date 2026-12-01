@@ -4,6 +4,11 @@
 
 对外新建的 Git commit message、PR 标题与正文、Issue（代码/PR 场景）及 Release Notes 使用英文；仓库文档与日常沟通保持中文。
 
+## 维护级别与对齐节奏（P2）
+
+- **非日常维护（不定期对齐）**：OPL Link 开发以 [`opl-link`](https://github.com/gaofeng21cn/opl-link) 的 Cloud 端（P0）为主、iOS 端（P1）次之；Android 端仅面向少量外部用户需求，**不属于日常维护或每次必同步的发布范围**。
+- 仅在用户明确要求阶段性对齐上游改动与打包 APK 时，以 `opl-link`（Cloud / iOS）已验证方案为基线批量同步并发布测试版。
+
 ## Owner 与 SSOT 边界
 
 - **跨端权威在 [`one-person-lab-app`](https://github.com/gaofeng21cn/one-person-lab-app)**：[`app-remote-companion.json`](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion.json)、[`app-remote-companion-wire.json`](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-wire.json)、[`app-remote-companion-internet.json`](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-internet.json)、[`app-remote-companion-extensions.json`](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-extensions.json) 与 [`opl-link-android-plan.md`](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/docs/product/opl-link-android-plan.md) 持有跨端产品、业务 wire、互联网接入及扩展权威。**本仓绝不复制或悄悄改写上述上游合同**。
