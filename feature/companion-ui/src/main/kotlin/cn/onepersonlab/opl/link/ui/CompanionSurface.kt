@@ -333,21 +333,23 @@ private fun HostAndHarnessSelector(
         localRuntimeManager?.let { LocalRuntimeCard(it, scope, model, openCodexSetup) }
         if (host == null) return@Column
         if (model.harnesses.isEmpty() && model.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-        model.harnesses.forEach { harness ->
-            Row(Modifier.fillMaxWidth().clickable { model.selectHarness(harness) }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        unifiedHarnesses(model.harnesses).forEach { entry ->
+            Row(Modifier.fillMaxWidth().clickable { model.selectHarness(entry.primary) }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(harness.name, style = MaterialTheme.typography.bodyLarge)
+                    Text(entry.displayName, style = MaterialTheme.typography.bodyLarge)
                     Text(
                         when {
-                            !harness.online -> "离线"
-                            !harness.writable -> "只读监看"
+                            !entry.online -> "离线"
+                            !entry.writable -> "只读监看"
                             else -> "在线 · 可写"
                         },
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                if (harness.supports(cn.onepersonlab.opl.link.protocol.LinkInvokeMethod.startTurn)) {
-                    TextButton(onClick = { onNew(harness) }) { Text("新对话") }
+                entry.writableHarness?.let { target ->
+                    if (target.supports(cn.onepersonlab.opl.link.protocol.LinkInvokeMethod.startTurn)) {
+                        TextButton(onClick = { onNew(target) }) { Text("新对话") }
+                    }
                 }
             }
         }
@@ -436,7 +438,7 @@ private fun ThreadListPane(model: CompanionModel, modifier: Modifier = Modifier)
                     ) {
                         Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
                             Text(thread.title, style = MaterialTheme.typography.bodyLarge, maxLines = 2)
-                            Text(thread.harnessId + " · " + thread.projectLabel, style = MaterialTheme.typography.labelSmall,
+                            Text(harnessDisplayName(thread.harnessId) + " · " + thread.projectLabel, style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                             if (thread.readOnly) Text("只读", style = MaterialTheme.typography.labelSmall)
                         }
@@ -448,6 +450,47 @@ private fun ThreadListPane(model: CompanionModel, modifier: Modifier = Modifier)
                 EmptyState("暂无会话", "选择在线 Harness 开始对话，或刷新电脑状态。", null, {})
             }
         }
+    }
+}
+
+private data class UnifiedHarnessEntry(
+    val key: String,
+    val displayName: String,
+    val primary: Harness,
+    val writableHarness: Harness?,
+    val online: Boolean,
+    val writable: Boolean,
+)
+
+internal fun harnessGroupKey(harnessId: String): String = when (harnessId) {
+    "antigravity-cli", "antigravity-desktop", "antigravity" -> "antigravity"
+    else -> harnessId
+}
+
+internal fun harnessDisplayName(harnessId: String, fallback: String = harnessId): String = when (harnessId) {
+    "codex" -> "Codex"
+    "antigravity-cli", "antigravity-desktop", "antigravity" -> "Antigravity"
+    "dsh" -> "DSH"
+    else -> fallback
+}
+
+private fun unifiedHarnesses(harnesses: List<Harness>): List<UnifiedHarnessEntry> {
+    val grouped = linkedMapOf<String, MutableList<Harness>>()
+    for (harness in harnesses) {
+        grouped.getOrPut(harnessGroupKey(harness.id)) { mutableListOf() }.add(harness)
+    }
+    return grouped.map { (key, items) ->
+        val writableOnline = items.firstOrNull { it.online && it.writable }
+        val onlineItem = writableOnline ?: items.firstOrNull { it.online }
+        val primary = onlineItem ?: items.first()
+        UnifiedHarnessEntry(
+            key = key,
+            displayName = harnessDisplayName(key, primary.name),
+            primary = primary,
+            writableHarness = writableOnline ?: items.firstOrNull { it.writable },
+            online = items.any { it.online },
+            writable = writableOnline != null,
+        )
     }
 }
 

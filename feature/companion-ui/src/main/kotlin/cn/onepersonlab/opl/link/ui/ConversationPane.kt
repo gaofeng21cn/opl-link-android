@@ -110,7 +110,7 @@ internal fun ConversationPane(
                 shape = MaterialTheme.shapes.medium,
             ) {
                 Text(
-                    "此会话为只读监看。可以在会话菜单中接力到 Antigravity CLI。",
+                    "此会话为只读监看。可点击顶部“接力继续”发起可写对话。",
                     Modifier.padding(14.dp),
                     style = MaterialTheme.typography.bodyMedium,
                 )
@@ -189,7 +189,8 @@ private fun ConversationHeader(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(thread?.title ?: harness?.name ?: "选择对话", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+            val displayHarnessName = harness?.let { harnessDisplayName(it.id, it.name) }
+            Text(thread?.title ?: displayHarnessName ?: "选择对话", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
             if (thread != null && connection != null) LinkFilesButton(connection, thread)
             if (model.loading) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
             TextButton(onClick = model::refresh, enabled = !model.busy) { Text("刷新") }
@@ -203,7 +204,7 @@ private fun ConversationHeader(
                 if (thread.readOnly && connection.capabilities.harnesses.any {
                         it.id == "antigravity-cli" && "handoffFromReadOnly" in it.capabilities
                     }) {
-                    TextButton(onClick = model::handoff, enabled = model.canWrite && !model.busy && !model.unknown) { Text("CLI 接力") }
+                    TextButton(onClick = model::handoff, enabled = model.canWrite && !model.busy && !model.unknown) { Text("接力继续") }
                 }
             }
         }
@@ -213,11 +214,12 @@ private fun ConversationHeader(
                 (value as? JsonValue.Array)?.values?.any { it.string?.contains("running", true) == true } == true
             } == true
         if (thread != null && harness != null) {
+            val displayHarnessName = harnessDisplayName(harness.id, harness.name)
             val label = when {
                 !harness.online -> "电脑暂时离线"
-                thread.readOnly -> "只读监看 · ${harness.name}"
-                run -> "运行中 · ${harness.name}"
-                else -> "已连接 · ${harness.name}"
+                thread.readOnly -> "只读监看 · $displayHarnessName"
+                run -> "运行中 · $displayHarnessName"
+                else -> "已连接 · $displayHarnessName"
             }
             Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.small) {
                 Text(label, Modifier.padding(horizontal = 10.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium)

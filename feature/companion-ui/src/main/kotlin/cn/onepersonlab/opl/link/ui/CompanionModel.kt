@@ -403,7 +403,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         val cli = harnesses.singleOrNull { it.id == "antigravity-cli" } ?: return
         val hostConnection = connection ?: return
         if (!canWrite || !cli.online || !cli.writable || draft.isBlank()) {
-            status = "请连接可写的 Antigravity CLI 并填写接力说明。"
+            status = "请确保 Antigravity 可写并填写接力说明。"
             return
         }
         val text = draft.trim()
@@ -500,19 +500,21 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         val active = connection ?: return
         val host = selectedHost ?: return
         val harness = selectedHarness
+        val groupKey = harness?.let { harnessGroupKey(it.id) }
+        val requestHarnessId = harness?.id?.takeUnless { active.capabilities.legacyStudio || groupKey == "antigravity" }
         val run = generation
         loading = true
         viewModelScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
                     active.invoke(LinkInvokeMethod.listThreads, obj(
-                        "harnessId" to harness?.id?.takeUnless { active.capabilities.legacyStudio }?.let(::str),
+                        "harnessId" to requestHarnessId?.let(::str),
                         "limit" to num(100),
                     ))
                 }
                 if (run != generation || active !== connection) return@launch
                 withContext(Dispatchers.IO) { cache(host.key).saveDirectory(result) }
-                threads = CanonicalDirectory.decode(result).filter { harness == null || it.harnessId == harness.id }
+                threads = CanonicalDirectory.decode(result).filter { groupKey == null || harnessGroupKey(it.harnessId) == groupKey }
                 loading = false
                 if (unknown && target?.thread == null) canConfirm = true
             } catch (cancelled: CancellationException) {
