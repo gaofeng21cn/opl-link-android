@@ -64,7 +64,7 @@ class AndroidLocalRuntimeManager(context: Context) {
             current = LocalRuntimeSnapshot(
                 LocalRuntimeStatus.VERIFIED,
                 "运行时已验签并安装到应用私有目录。",
-                installed.verified.manifest.studioVersion,
+                installed.manifest.studioVersion,
             )
             current
         } catch (error: Throwable) {
@@ -87,7 +87,7 @@ class AndroidLocalRuntimeManager(context: Context) {
             if (installed == null) {
                 LocalRuntimeSnapshot(LocalRuntimeStatus.NOT_INSTALLED, "尚未安装已验签的 Linux ARM64 运行时。")
             } else {
-                LocalRuntimeSnapshot(LocalRuntimeStatus.VERIFIED, "运行时已验签，等待启动。", installed.verified.manifest.studioVersion)
+                LocalRuntimeSnapshot(LocalRuntimeStatus.VERIFIED, "运行时已验签，等待启动。", installed.manifest.studioVersion)
             }
         } catch (error: Throwable) {
             LocalRuntimeSnapshot(LocalRuntimeStatus.FAILED, "运行时校验失败：${error.message ?: error::class.java.simpleName}")
@@ -111,7 +111,7 @@ class AndroidLocalRuntimeManager(context: Context) {
         val native = try {
             LocalNativeRuntimeFiles.ensure(applicationContext)
         } catch (error: Throwable) {
-            current = LocalRuntimeSnapshot(LocalRuntimeStatus.FAILED, "无法准备本机 PRoot 依赖：${error.message ?: error::class.java.simpleName}", installed.verified.manifest.studioVersion)
+            current = LocalRuntimeSnapshot(LocalRuntimeStatus.FAILED, "无法准备本机 PRoot 依赖：${error.message ?: error::class.java.simpleName}", installed.manifest.studioVersion)
             return current
         }
         val proot = File(native, "libproot.so")
@@ -120,7 +120,7 @@ class AndroidLocalRuntimeManager(context: Context) {
             current = LocalRuntimeSnapshot(
                 LocalRuntimeStatus.FAILED,
                 "运行时已验签，但 localHost APK 未提供 PRoot 启动器（libproot.so/libloader.so）。",
-                installed.verified.manifest.studioVersion,
+                installed.manifest.studioVersion,
             )
             return current
         }
@@ -143,7 +143,7 @@ class AndroidLocalRuntimeManager(context: Context) {
                 "-b", "${temporary.absolutePath}:/tmp",
                 "-w", "/",
                 "/usr/bin/dash", "-c", STUDIO_SUPERVISOR, "opl-supervisor",
-                installed.verified.manifest.entrypoint,
+                installed.manifest.entrypoint,
             )
             val environment = mapOf(
                 "PROOT_TMP_DIR" to temporary.absolutePath,
@@ -170,7 +170,7 @@ class AndroidLocalRuntimeManager(context: Context) {
             process = started
             val detectedPort = awaitReportedPort(started)
             port = detectedPort
-            current = LocalRuntimeSnapshot(LocalRuntimeStatus.RUNNING, "本机 Studio 已在回环地址启动。", installed.verified.manifest.studioVersion, detectedPort)
+            current = LocalRuntimeSnapshot(LocalRuntimeStatus.RUNNING, "本机 Studio 已在回环地址启动。", installed.manifest.studioVersion, detectedPort)
             current
         } catch (error: Throwable) {
             startedProcess?.let { started ->
@@ -178,7 +178,7 @@ class AndroidLocalRuntimeManager(context: Context) {
             }
             process = null
             port = null
-            current = LocalRuntimeSnapshot(LocalRuntimeStatus.FAILED, "本机 Studio 启动失败：${error.message ?: error::class.java.simpleName}", installed.verified.manifest.studioVersion)
+            current = LocalRuntimeSnapshot(LocalRuntimeStatus.FAILED, "本机 Studio 启动失败：${error.message ?: error::class.java.simpleName}", installed.manifest.studioVersion)
             current
         }
     }

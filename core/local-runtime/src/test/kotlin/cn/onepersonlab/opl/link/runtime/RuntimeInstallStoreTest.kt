@@ -68,6 +68,30 @@ class RuntimeInstallStoreTest {
     }
 
     @Test
+    fun activeReadsLightweightSignedManifestAndRootfsWithoutRetainingArchive() = withStore { root, store ->
+        val dir = File(root, legacy).apply { mkdir() }
+        File(dir, "manifest.json").writeBytes(manifest)
+        File(dir, "manifest.json.sig").writeBytes(signature)
+        val rootfs = File(dir, "rootfs").apply { mkdir() }
+        val entry = File(rootfs, signed.entrypoint.removePrefix("/"))
+        entry.parentFile!!.mkdirs()
+        entry.writeText("#!/bin/sh\n")
+        File(root, "active").writeText("$legacy\n")
+
+        val active = store.active()
+        assertEquals(RuntimeInstallStore.InstalledRuntime(signed, rootfs), active)
+        assertFalse(File(dir, signed.artifactName).exists())
+
+        entry.delete()
+        val missingEntry = assertThrows(IllegalArgumentException::class.java) { store.active() }
+        assertTrue(missingEntry.message.orEmpty().contains("entrypoint is missing"))
+
+        rootfs.deleteRecursively()
+        val missingRootfs = assertThrows(IllegalArgumentException::class.java) { store.active() }
+        assertTrue(missingRootfs.message.orEmpty().contains("rootfs is missing"))
+    }
+
+    @Test
     fun failedImportLeavesTheOldPointerAndCleansOnlyAbandonedTemporaryFiles() = withStore { root, store ->
         val existing = File(root, legacy).apply { mkdir() }
         val pointer = File(root, "active").apply { writeText("$legacy\n") }
@@ -107,6 +131,7 @@ class RuntimeInstallStoreTest {
             secondStore.clearFailedStaging()
             val installed = installing.get(5, TimeUnit.MINUTES)
             assertEquals(installed, secondStore.active())
+            assertFalse(File(installed.rootfs.parentFile!!, signed.artifactName).exists())
             assertEquals(installed.rootfs.parentFile!!.name, File(root, "active").readText().trim())
             assertTrue(File(installed.rootfs, signed.entrypoint.removePrefix("/")).isFile)
             assertFalse(old.exists())
@@ -114,7 +139,7 @@ class RuntimeInstallStoreTest {
 
             File(root, "active").writeText("${remoteVersion.name}\n")
             val reinstalled = store.install(manifest, signature, archive)
-            assertEquals(signed, reinstalled.verified.manifest)
+            assertEquals(signed, reinstalled.manifest)
             assertEquals(reinstalled.rootfs.parentFile!!.name, File(root, "active").readText().trim())
             assertFalse(installed.rootfs.exists())
             assertTrue(remoteVersion.isDirectory)

@@ -17,7 +17,7 @@ import java.util.UUID
 /** Owns the verified runtime installation and its atomic active-version pointer. */
 class RuntimeInstallStore(private val directory: File) {
     data class InstalledRuntime(
-        val verified: AndroidRuntimeArtifactVerifier.VerifiedRuntime,
+        val manifest: AndroidRuntimeArtifactVerifier.Manifest,
         val rootfs: File,
     )
 
@@ -36,6 +36,7 @@ class RuntimeInstallStore(private val directory: File) {
             copyBounded(sourceArchive, archive, parsed.artifactBytes)
             val verified = AndroidRuntimeArtifactVerifier.verify(manifest, signature, archive)
             AndroidRuntimeArtifactVerifier.extract(verified, File(staging, "rootfs"))
+            Files.deleteIfExists(archive.toPath())
             File(staging, "manifest.json").writeBytes(manifest)
             File(staging, "manifest.json.sig").writeBytes(signature)
 
@@ -67,7 +68,7 @@ class RuntimeInstallStore(private val directory: File) {
             // A subsequent import or uninstall also removes these retired copies.
         }
         InstalledRuntime(
-            AndroidRuntimeArtifactVerifier.VerifiedRuntime(parsed, File(target, parsed.artifactName)),
+            parsed,
             File(target, "rootfs"),
         )
     }
@@ -87,11 +88,11 @@ class RuntimeInstallStore(private val directory: File) {
         require(match.groupValues[1] == parsed.studioVersion && parsed.artifactSha256.startsWith(storedDigest)) {
             "Runtime directory does not match its signed identity"
         }
-        val archive = File(target, parsed.artifactName)
-        require(Files.isRegularFile(archive.toPath(), NOFOLLOW_LINKS)) { "Active runtime artifact is missing" }
         val rootfs = File(target, "rootfs")
         require(Files.isDirectory(rootfs.toPath(), NOFOLLOW_LINKS)) { "Active runtime rootfs is missing" }
-        InstalledRuntime(AndroidRuntimeArtifactVerifier.verify(manifest, signature, archive), rootfs)
+        val entrypoint = File(rootfs, parsed.entrypoint.removePrefix("/"))
+        require(Files.isRegularFile(entrypoint.toPath(), NOFOLLOW_LINKS)) { "Active runtime entrypoint is missing" }
+        InstalledRuntime(parsed, rootfs)
     }
 
     fun uninstall() = synchronized(lock) {
