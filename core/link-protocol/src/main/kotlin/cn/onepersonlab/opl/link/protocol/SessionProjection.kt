@@ -16,6 +16,7 @@ data class CanonicalThread(
     val projectLabel: String,
     val updatedAtMillis: BigDecimal,
     val snapshot: JsonValue,
+    val archived: Boolean = false,
 ) {
     val harnessId: String get() = snapshot["harnessId"]?.string ?: "codex"
     val readOnly: Boolean get() = snapshot["readOnly"]?.boolean == true || harnessId == "antigravity-desktop"
@@ -23,11 +24,15 @@ data class CanonicalThread(
 
     companion object {
         private val scratch = listOf(
+            "^(?:/private)?/tmp(?:/|$)",
+            "/(?:\\.opl-scratch|scratch)(?:/|$)",
             "^/Users/[^/]+/Documents/Codex(?:/|$)",
             "^/home/[^/]+/Documents/Codex(?:/|$)",
             "^[a-z]:/Users/[^/]+/Documents/Codex(?:/|$)",
             "^/mnt/[a-z]/Users/[^/]+/Documents/Codex(?:/|$)",
             "/(?:Library/Application Support/One Person Lab/opl-data|\\.opl-app-data)/conversations(?:/[^/]+)*/codex-temp-[^/]+$",
+            "antigravity-(?:probe|real-chain|chain-smoke|installed-recovery)-",
+            "agy-route-check",
         ).map { Regex(it, RegexOption.IGNORE_CASE) }
         private val manySlashes = Regex("/{2,}")
         private val millisThreshold = BigDecimal("10000000000")
@@ -57,9 +62,10 @@ data class CanonicalThread(
             val label = if (project == ProjectIdentity.Temporary) "临时对话"
             else value["projectLabel"]?.string ?: value["projectName"]?.string ?:
                 (projectId ?: workspace).trimEnd('/', '\\').replace('\\', '/').substringAfterLast('/')
+            val archived = value["archived"]?.boolean == true
             val timestamp = (value["updatedAt"] as? JsonValue.Number)?.value ?: BigDecimal.ZERO
             val millis = if (timestamp > millisThreshold) timestamp else timestamp.movePointRight(3)
-            return CanonicalThread(id, title, project, label, millis, value)
+            return CanonicalThread(id, title, project, label, millis, value, archived)
         }
     }
 }

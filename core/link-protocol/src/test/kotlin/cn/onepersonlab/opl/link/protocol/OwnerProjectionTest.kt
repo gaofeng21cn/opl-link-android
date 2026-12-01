@@ -116,4 +116,27 @@ class OwnerProjectionTest {
         assertEquals("thread-a", recovered.selected?.canonicalThreadId)
         assertNull(recovered.takeThreadReread())
     }
+
+    @Test
+    fun canonicalThreadPreservesArchivedFlagAgyScratchPathsAndReadOnlySetArchivedCapability() {
+        val decoded = CanonicalDirectory.decode(json("""
+            {"data":[
+              {"id":"active-1","name":"Active AGY","archived":false,"cwd":"/tmp/antigravity-chain-smoke-1","harnessId":"antigravity-cli"},
+              {"id":"arch-1","name":"Archived Desk","archived":true,"cwd":"/Users/me/agy-route-check-4","harnessId":"antigravity-desktop"}
+            ]}
+        """.trimIndent()))
+        assertEquals(listOf(false, true), decoded.map(CanonicalThread::archived))
+        assertTrue(decoded.all { it.project == ProjectIdentity.Temporary })
+
+        val readOnlyDesktop = Harness(
+            id = "antigravity-desktop",
+            name = "Antigravity 桌面",
+            online = true,
+            writable = false,
+            capabilities = setOf("listThreads", "readThread", "setArchived"),
+        )
+        assertTrue(readOnlyDesktop.supports(LinkInvokeMethod.setArchived, decoded[1]))
+        assertFalse(readOnlyDesktop.supports(LinkInvokeMethod.startTurn, decoded[1]))
+        assertFalse(readOnlyDesktop.supports(LinkInvokeMethod.renameThread, decoded[1]))
+    }
 }

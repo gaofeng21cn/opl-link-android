@@ -306,9 +306,16 @@ private fun HostAndHarnessSelector(
     val scope = rememberCoroutineScope()
     val host = model.selectedHost
     Column(Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("电脑与 Harness", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            if (host != null) TextButton(onClick = model::refresh, enabled = !model.loading) { Text("刷新") }
+            if (host != null) {
+                FilterChip(
+                    selected = model.showArchived,
+                    onClick = model::toggleShowArchived,
+                    label = { Text(if (model.showArchived) "已归档" else "查看归档") },
+                )
+                TextButton(onClick = model::refresh, enabled = !model.loading) { Text("刷新") }
+            }
         }
         if (model.pairedHosts.size > 1 || (host == null && model.pairedHosts.isNotEmpty())) {
             Row(Modifier.horizontalScroll(rememberScrollState())) {
@@ -447,7 +454,12 @@ private fun ThreadListPane(model: CompanionModel, modifier: Modifier = Modifier)
             }
             if (model.loading && model.threads.isEmpty()) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             if (!model.loading && model.threads.isEmpty()) item {
-                EmptyState("暂无会话", "选择在线 Harness 开始对话，或刷新电脑状态。", null, {})
+                EmptyState(
+                    if (model.showArchived) "暂无归档会话" else "暂无会话",
+                    if (model.showArchived) "当前电脑下没有已归档的对话。" else "选择在线 Harness 开始对话，或刷新电脑状态。",
+                    null,
+                    {},
+                )
             }
         }
     }
