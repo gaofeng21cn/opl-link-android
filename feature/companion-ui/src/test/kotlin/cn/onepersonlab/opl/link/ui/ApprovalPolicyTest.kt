@@ -3,6 +3,7 @@ package cn.onepersonlab.opl.link.ui
 import cn.onepersonlab.opl.link.protocol.CanonicalThread
 import cn.onepersonlab.opl.link.protocol.JsonValue
 import cn.onepersonlab.opl.link.protocol.ProjectIdentity
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -51,6 +52,118 @@ class ApprovalPolicyTest {
 
         val legacy = JsonValue.Object((request as JsonValue.Object).fields - "harnessId")
         assertTrue(approvalPayload(legacy, "codex", result)["harnessId"] == null)
+    }
+
+    @Test
+    fun largeOrTruncatedFileChangeDiffShowsBannerAndStillPermitsApproval() {
+        val largeDiff = "+".repeat(70_000)
+        val largeThread = fileThread(
+            threadId = "thread-a",
+            turnId = "turn-1",
+            itemId = "item-1",
+            path = "src/Large.kt",
+            diff = largeDiff,
+        )
+        val request = fileRequest(JsonValue.Number(11), "codex", "thread-a", "turn-1", "item-1")
+
+        val largePresentation = evaluateApprovalPresentation(largeThread, request)
+        assertTrue(largePresentation.canAccept)
+        assertTrue(largePresentation.showLargeOrIncompleteBanner)
+        assertFalse(largePresentation.showDesktopReviewOnlyNotice)
+        assertEquals(listOf("src/Large.kt" to largeDiff), largePresentation.changes)
+
+        val truncatedThread = fileThread(
+            threadId = "thread-a",
+            turnId = "turn-1",
+            itemId = "item-1",
+            path = "src/Small.kt",
+            diff = "+line",
+            itemTruncated = true,
+        )
+        val truncatedPresentation = evaluateApprovalPresentation(truncatedThread, request)
+        assertTrue(truncatedPresentation.canAccept)
+        assertTrue(truncatedPresentation.showLargeOrIncompleteBanner)
+        assertEquals(listOf("src/Small.kt" to "+line"), truncatedPresentation.changes)
+
+        val compactThread = fileThread(
+            threadId = "thread-a",
+            turnId = "turn-1",
+            itemId = "item-1",
+            path = "src/Compact.kt",
+            diff = "+small",
+        )
+        val compactPresentation = evaluateApprovalPresentation(compactThread, request)
+        assertTrue(compactPresentation.canAccept)
+        assertFalse(compactPresentation.showLargeOrIncompleteBanner)
+        assertEquals(listOf("src/Compact.kt" to "+small"), compactPresentation.changes)
+
+        val escalatedRequest = JsonValue.Object(
+            (request as JsonValue.Object).fields + (
+                "params" to obj(
+                    "threadId" to text("thread-a"),
+                    "turnId" to text("turn-1"),
+                    "itemId" to text("item-1"),
+                    "grantRoot" to text("/"),
+                )
+            ),
+        )
+        val escalatedPresentation = evaluateApprovalPresentation(largeThread, escalatedRequest)
+        assertFalse(escalatedPresentation.canAccept)
+        assertTrue(escalatedPresentation.showDesktopReviewOnlyNotice)
+        assertFalse(escalatedPresentation.showLargeOrIncompleteBanner)
+    }
+
+    private fun fileRequest(
+        id: JsonValue,
+        harnessId: String,
+        threadId: String,
+        turnId: String,
+        itemId: String,
+    ) = obj(
+        "id" to id,
+        "method" to text("item/fileChange/requestApproval"),
+        "harnessId" to text(harnessId),
+        "params" to obj(
+            "threadId" to text(threadId),
+            "turnId" to text(turnId),
+            "itemId" to text(itemId),
+        ),
+    )
+
+    private fun fileThread(
+        threadId: String,
+        turnId: String,
+        itemId: String,
+        path: String,
+        diff: String,
+        itemTruncated: Boolean = false,
+    ): CanonicalThread {
+        val item = obj(
+            "id" to text(itemId),
+            "type" to text("fileChange"),
+            "truncated" to JsonValue.Bool(itemTruncated),
+            "changes" to JsonValue.Array(
+                listOf(
+                    obj(
+                        "path" to text(path),
+                        "diff" to text(diff),
+                    ),
+                ),
+            ),
+        )
+        val turn = obj("id" to text(turnId), "items" to JsonValue.Array(listOf(item)))
+        return CanonicalThread(
+            canonicalThreadId = threadId,
+            title = "thread",
+            project = ProjectIdentity.Temporary,
+            projectLabel = "临时对话",
+            updatedAtMillis = BigDecimal.ZERO,
+            snapshot = obj(
+                "harnessId" to text("codex"),
+                "readOnly" to JsonValue.Bool(false),
+                "turns" to JsonValue.Array(listOf(turn)),
+            ),
+        )
     }
 
     private fun request(id: JsonValue, harnessId: String, threadId: String) = obj(

@@ -97,32 +97,33 @@ internal fun ApprovalPanel(
             if (method == questionRequest && belongsToThread) {
                 key(request["id"], params) { Questions(params["questions"].listValues(), writable, ::respond) }
             } else {
-                val isApproval = method == commandApproval || method == fileApproval
-                val command = params["command"]?.string
-                val changes = remember(params, thread.snapshot) { matchingChanges(thread, params) }
-                val extraPermissions = listOf("additionalPermissions", "networkApprovalContext", "grantRoot").any { field ->
-                    val value = params[field]
-                    value != null && value != JsonValue.Null
-                }
-                val scopeReadable = belongsToThread && !extraPermissions && when (method) {
-                    commandApproval -> !command.isNullOrBlank()
-                    fileApproval -> changes.isNotEmpty()
-                    else -> false
+                val presentation = remember(request, params, thread.snapshot) {
+                    evaluateApprovalPresentation(thread, request, params)
                 }
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(if (belongsToThread && isApproval) "操作审批" else "请在电脑上处理", style = MaterialTheme.typography.headlineSmall)
+                    Text(if (belongsToThread && presentation.isApproval) "操作审批" else "请在电脑上处理", style = MaterialTheme.typography.headlineSmall)
                     params["reason"]?.string?.let { Text(it) }
                     params["cwd"]?.string?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                    if (!command.isNullOrEmpty()) ScopeText(command)
-                    if (method == fileApproval && belongsToThread) changes.forEach { change ->
-                        Text(change.first, style = MaterialTheme.typography.titleSmall)
-                        ScopeText(change.second)
+                    if (!presentation.command.isNullOrEmpty()) ScopeText(presentation.command)
+                    if (presentation.showLargeOrIncompleteBanner) {
+                        Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.small) {
+                            Text(
+                                "部分变更内容过长或尚未完整取回，你仍可直接允许本次操作或回电脑查看。",
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                        }
                     }
-                    if (isApproval && !scopeReadable) Text("请到电脑查看这次操作的完整内容。")
+                    if (method == fileApproval && belongsToThread) presentation.changes.forEach { change ->
+                        Text(change.first, style = MaterialTheme.typography.titleSmall)
+                        if (change.second.isNotEmpty()) ScopeText(change.second)
+                    }
+                    if (presentation.showDesktopReviewOnlyNotice) Text("请到电脑查看这次操作的完整内容。")
                     if (belongsToThread && !writable) Text("当前连接或会话不支持从手机处理，请到电脑查看。", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                if (isApproval && belongsToThread) {
-                    if (decisionOffered(params, "accept") && scopeReadable) {
+                if (presentation.isApproval && belongsToThread) {
+                    if (presentation.canAccept) {
                         Button(onClick = { respond(decision("accept")) }, enabled = writable, modifier = Modifier.fillMaxWidth()) { Text("允许本次") }
                     }
                     if (decisionOffered(params, "decline")) {
@@ -137,6 +138,60 @@ internal fun ApprovalPanel(
 
 private fun decision(value: String) = JsonValue.Object(mapOf("decision" to JsonValue.StringValue(value)))
 
+internal data class FileApprovalPreview(
+    val changes: List<Pair<String, String>>,
+    val complete: Boolean,
+)
+
+internal data class ApprovalPresentation(
+    val isApproval: Boolean,
+    val command: String?,
+    val changes: List<Pair<String, String>>,
+    val canAccept: Boolean,
+    val showLargeOrIncompleteBanner: Boolean,
+    val showDesktopReviewOnlyNotice: Boolean,
+)
+
+internal fun evaluateApprovalPresentation(
+    thread: CanonicalThread,
+    request: JsonValue,
+    params: JsonValue = request["params"] ?: JsonValue.Null,
+): ApprovalPresentation {
+    val method = request["method"]?.string
+    val isApproval = method == commandApproval || method == fileApproval
+    val belongsToThread = params["threadId"]?.string == thread.canonicalThreadId &&
+        (request["harnessId"]?.string ?: "codex") == thread.harnessId
+    val command = params["command"]?.string
+    val extraPermissions = listOf("additionalPermissions", "networkApprovalContext", "grantRoot").any { field ->
+        val value = params[field]
+        value != null && value != JsonValue.Null
+    }
+    val filePreview = if (method == fileApproval && belongsToThread) {
+        matchingChanges(thread, params)
+    } else {
+        FileApprovalPreview(emptyList(), complete = true)
+    }
+    val acceptOffered = decisionOffered(params, "accept")
+    val canAccept = belongsToThread && !extraPermissions && acceptOffered && when (method) {
+        commandApproval -> !command.isNullOrBlank()
+        fileApproval -> true
+        else -> false
+    }
+    val showLargeOrIncompleteBanner = belongsToThread && !extraPermissions && method == fileApproval && !filePreview.complete
+    val showDesktopReviewOnlyNotice = isApproval && belongsToThread && (
+        extraPermissions ||
+            (method == commandApproval && command.isNullOrBlank())
+        )
+    return ApprovalPresentation(
+        isApproval = isApproval,
+        command = command,
+        changes = filePreview.changes,
+        canAccept = canAccept,
+        showLargeOrIncompleteBanner = showLargeOrIncompleteBanner,
+        showDesktopReviewOnlyNotice = showDesktopReviewOnlyNotice,
+    )
+}
+
 internal fun decisionOffered(params: JsonValue, decision: String): Boolean {
     if (params !is JsonValue.Object || !params.fields.containsKey("availableDecisions")) return true
     val offered = params["availableDecisions"]
@@ -145,19 +200,30 @@ internal fun decisionOffered(params: JsonValue, decision: String): Boolean {
     return decisions.any { it.string == decision }
 }
 
-private fun matchingChanges(thread: CanonicalThread, params: JsonValue): List<Pair<String, String>> {
-    if (params["threadId"]?.string != thread.canonicalThreadId) return emptyList()
-    val turnId = params["turnId"]?.string ?: return emptyList()
-    val itemId = params["itemId"]?.string ?: return emptyList()
-    val turn = thread.snapshot["turns"].listValues().singleOrNull { it["id"]?.string == turnId } ?: return emptyList()
-    val item = turn["items"].listValues().singleOrNull { it["id"]?.string == itemId } ?: return emptyList()
-    if (item["type"]?.string != "fileChange" || item["truncated"]?.boolean == true) return emptyList()
-    return item["changes"].listValues().map { change ->
-        val path = change["path"]?.string?.takeIf { it.isNotBlank() } ?: return emptyList()
-        val diff = change["diff"]?.string?.takeIf { it.isNotBlank() } ?: return emptyList()
-        if (change["truncated"]?.boolean == true || diff.toByteArray().size > 65_536) return emptyList()
-        path to diff
+internal fun matchingChanges(thread: CanonicalThread, params: JsonValue): FileApprovalPreview {
+    if (params["threadId"]?.string != thread.canonicalThreadId) return FileApprovalPreview(emptyList(), complete = false)
+    val turnId = params["turnId"]?.string ?: return FileApprovalPreview(emptyList(), complete = false)
+    val itemId = params["itemId"]?.string ?: return FileApprovalPreview(emptyList(), complete = false)
+    val turn = thread.snapshot["turns"].listValues().singleOrNull { it["id"]?.string == turnId }
+        ?: return FileApprovalPreview(emptyList(), complete = false)
+    val item = turn["items"].listValues().singleOrNull { it["id"]?.string == itemId }
+        ?: return FileApprovalPreview(emptyList(), complete = false)
+    if (item["type"]?.string != "fileChange") return FileApprovalPreview(emptyList(), complete = false)
+    val itemTruncated = item["truncated"]?.boolean == true
+    val rawChanges = item["changes"].listValues()
+    val changes = rawChanges.mapNotNull { change ->
+        val path = change["path"]?.string?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+        path to change["diff"]?.string.orEmpty()
     }
+    val allComplete = !itemTruncated && rawChanges.isNotEmpty() && rawChanges.all { change ->
+        val path = change["path"]?.string
+        val diff = change["diff"]?.string
+        !path.isNullOrBlank() &&
+            !diff.isNullOrBlank() &&
+            change["truncated"]?.boolean != true &&
+            diff.toByteArray().size <= 65_536
+    }
+    return FileApprovalPreview(changes = changes, complete = allComplete)
 }
 
 @Composable

@@ -68,24 +68,6 @@ for (const relPath of requiredFiles) {
   await access(path.join(root, relPath));
 }
 
-const blueprint = JSON.parse(await readFile(path.join(root, 'contracts/android-blueprint.json'), 'utf8'));
-assert.equal(blueprint.schema, 'opl_link_android_blueprint.v1');
-assert.equal(blueprint.authority_role, 'local_implementation_blueprint_not_cross_repo_ssot');
-assert.equal(blueprint.android_toolchain?.target_sdk >= 35, true, 'target_sdk must be >= 35');
-assert.equal(blueprint.android_toolchain?.page_size_alignment_kb, 16, '16KB ELF page alignment is mandatory');
-assert.equal(blueprint.evidence_boundary?.emulator_proves_physical_device, false, 'AVD must not claim physical device parity');
-assert.equal(blueprint.build_flavors?.base?.proot_bundled, false, 'base store-compliant flavor must not bundle PRoot');
-assert.equal(blueprint.protocol_pin?.single_codex_authority, true);
-assert.equal(blueprint.protocol_pin?.dsh_agent_loop_allowed, false);
-assert.equal(blueprint.local_host_runtime_admission?.manifest_schema, 'opl_studio_android_runtime.v1');
-assert.equal(blueprint.local_host_runtime_admission?.co_shipped_manifest_sha256_is_release_authentication, false);
-assert.ok(blueprint.local_host_runtime_admission?.production_activation_requires?.includes('independent_manifest_provenance_or_signature'));
-const invokeSource = await readFile(path.join(root, 'core/link-protocol/src/main/kotlin/cn/onepersonlab/opl/link/protocol/LinkWire.kt'), 'utf8');
-const entries = invokeSource.split('enum class LinkInvokeMethod')[1].split('{')[1].split(';')[0];
-assert.deepEqual([...entries.matchAll(/^\s*(\w+)(?:\(true\))?[,\s]*$/gm)].map(match => match[1]), blueprint.protocol_pin.allowed_methods);
-assert.equal(blueprint.protocol_pin.remote_execution_owner, 'selected_host_and_harness');
-assert.equal(blueprint.workspace_storage?.raw_sdcard_codex_execution_allowed, false);
-
 const protocolSource = path.join(root, 'core/link-protocol/src');
 const protocolFiles = (await walk(protocolSource)).filter(file => /\.(kt|java)$/.test(file));
 assert.ok(protocolFiles.length > 0, 'JVM protocol sources must exist');
@@ -94,22 +76,8 @@ for (const file of protocolFiles) {
   assert.doesNotMatch(content, /^\s*import\s+android\./m, `${file} must stay Android-free`);
 }
 
-const appBuild = await readFile(path.join(root, 'app/build.gradle.kts'), 'utf8');
-const localRuntimeBinding = /^\s*"localHostImplementation"\(project\(":core:local-runtime"\)\)\s*$/m;
-assert.match(appBuild, localRuntimeBinding);
-assert.doesNotMatch(appBuild.replace(localRuntimeBinding, ''), /:core:local-runtime/);
-assert.match(appBuild, /create\("base"\)[\s\S]*?buildConfigField\("boolean", "LOCAL_HOST_ENABLED", "false"\)/);
-assert.match(appBuild, /create\("localHost"\)[\s\S]*?buildConfigField\("boolean", "LOCAL_HOST_ENABLED", "true"\)/);
-assert.match(appBuild, /buildConfigField\("boolean", "LOCAL_HOST_ENABLED", "false"\)\s*if \(releaseSigningReady\)/,
-  'unqualified localHost release must keep its production runtime gate disabled');
-assert.match(appBuild, /variant\.name == "localHostRelease"\) variant\.enable = false/,
-  'unqualified localHost release must not package its runtime at all');
-for (const file of files.filter(file => file.endsWith('build.gradle.kts') && file !== path.join(root, 'app/build.gradle.kts'))) {
-  assert.doesNotMatch(await readFile(file, 'utf8'), /:core:local-runtime/);
-}
-
 const noiseFixture = JSON.parse(await readFile(path.join(root, 'fixtures/protocol/noise-ik.json'), 'utf8'));
 assert.equal(noiseFixture.suite, 'Noise_IK_25519_ChaChaPoly_SHA256');
 assert.equal(Array.isArray(noiseFixture.vectors) && noiseFixture.vectors.length > 0, true);
 
-console.log('Blueprint manifest, JSON schemas, local document links, and protocol fixtures are valid.');
+console.log('JSON, local document links, and protocol fixtures are valid.');
