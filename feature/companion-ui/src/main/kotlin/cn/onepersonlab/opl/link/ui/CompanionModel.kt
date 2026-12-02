@@ -58,6 +58,8 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         private set
     var showArchived by mutableStateOf(false)
         private set
+    var transportEvidence by mutableStateOf<RemoteTransportEvidence?>(null)
+        private set
 
     private val connections = ConcurrentHashMap<String, HostConnection>()
     private val caches = ConcurrentHashMap<String, HostThreadCache>()
@@ -66,7 +68,10 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
     private val draftsSaving = ConcurrentHashMap<String, Job>()
     private var generation = 0L
     private var eventRefresh: Job? = null
+    private var evidenceTicker: Job? = null
+    private var connectJob: Job? = null
     private var scrollKey = 0
+    private val networkObserver = repo.observeNetwork(::onNetworkChanged)
 
     private data class Uncertain(val method: String, val requestId: String, val at: Long)
 
@@ -169,11 +174,14 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         }
         saveDraft()
         generation++
+        connectJob?.cancel()
+        evidenceTicker?.cancel()
         selectedHost = host
         selectedHarness = null
         target = null
         showArchived = false
         connection = null
+        transportEvidence = null
         capabilities = null
         harnesses = emptyList()
         threads = emptyList()
@@ -272,9 +280,36 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
     }
 
     fun refresh() {
+        val host = selectedHost ?: return
+        if (connection == null) {
+            connect(host)
+            return
+        }
         if (target?.thread != null) refreshThread()
         listThreads()
         listPending()
+        sampleTransportEvidence()
+    }
+
+    fun reconnect() {
+        val host = selectedHost ?: return
+        saveDraft()
+        generation++
+        connectJob?.cancel()
+        readers.remove(host.key)?.cancel()
+        connections.remove(host.key)?.close()
+        connection = null
+        transportEvidence = null
+        connect(host)
+    }
+
+    private fun onNetworkChanged() {
+        viewModelScope.launch {
+            val host = selectedHost ?: return@launch
+            if (host.key == LinkRepository.LOCAL_HOST_KEY) return@launch
+            if (loading && connection == null) return@launch
+            reconnect()
+        }
     }
 
     fun older() {
@@ -471,7 +506,9 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
 
     private fun connect(host: HostRef) {
         val run = generation
+        connectJob?.cancel()
         loading = true
+        transportEvidence = null
         status = "正在连接 " + host.name + "…"
         connections[host.key]?.let { old ->
             if (old.capabilities.harnesses.isNotEmpty()) {
@@ -479,7 +516,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
                 return
             }
         }
-        viewModelScope.launch {
+        connectJob = viewModelScope.launch {
             try {
                 val active = withContext(Dispatchers.IO) { repo.connect(host.key) }
                 if (run != generation || selectedHost?.key != host.key) {
@@ -495,6 +532,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
                 if (run == generation) {
                     loading = false
                     connection = null
+                    transportEvidence = null
                     status = if (host.key == LinkRepository.LOCAL_HOST_KEY) {
                         "请先启动本机 OPL App 节点。"
                     } else {
@@ -513,6 +551,8 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         unknown = isUncertain(host.key)
         status = "已连接 " + active.capabilities.name
         loading = false
+        sampleTransportEvidence()
+        startEvidenceTicker(host, active, run)
         viewModelScope.launch {
             val requestedArchived = showArchived
             val directory = withContext(Dispatchers.IO) { cache(host.key).directory() }
@@ -521,6 +561,25 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
             }
             listThreads()
             listPending()
+        }
+    }
+
+    private fun sampleTransportEvidence() {
+        val active = connection
+        transportEvidence = if (active == null || selectedHost?.key == LinkRepository.LOCAL_HOST_KEY) null else active.evidence()
+    }
+
+    private fun startEvidenceTicker(host: HostRef, active: HostConnection, run: Long) {
+        evidenceTicker?.cancel()
+        if (host.key == LinkRepository.LOCAL_HOST_KEY) {
+            transportEvidence = null
+            return
+        }
+        evidenceTicker = viewModelScope.launch {
+            while (run == generation && connection === active && selectedHost?.key == host.key) {
+                transportEvidence = active.evidence()
+                delay(2_000)
+            }
         }
     }
 
@@ -646,34 +705,52 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
                     throw cancelled
                 } catch (_: Exception) {
                     if (connections[host.key] !== active) return@launch
-                    if (selectedHost?.key == host.key) status = "连接中断，正在恢复安全通道…"
-                    try {
-                        delay(1_000)
-                        val replacement = withContext(Dispatchers.IO) { repo.connect(host.key) }
-                        if (connections.replace(host.key, active, replacement)) {
-                            active.close()
+                    withContext(Dispatchers.Main) {
+                        if (selectedHost?.key == host.key && connection === active) {
+                            status = "连接中断，正在恢复安全通道…"
+                        }
+                    }
+                    var recovered: HostConnection? = null
+                    val backoffs = longArrayOf(1_000L, 2_000L, 4_000L, 8_000L)
+                    for (waitMs in backoffs) {
+                        delay(waitMs)
+                        if (connections[host.key] !== active) return@launch
+                        recovered = runCatching { repo.connect(host.key) }.getOrNull()
+                        if (recovered != null) break
+                    }
+                    if (recovered != null && connections.replace(host.key, active, recovered)) {
+                        runCatching { active.close() }
+                        withContext(Dispatchers.Main) {
                             if (selectedHost?.key == host.key) {
-                                connection = replacement
-                                capabilities = replacement.capabilities
-                                harnesses = replacement.capabilities.harnesses
+                                val run = generation
+                                connection = recovered
+                                capabilities = recovered.capabilities
+                                harnesses = recovered.capabilities.harnesses
                                 status = "安全连接已恢复，正在读取电脑状态…"
+                                sampleTransportEvidence()
+                                startEvidenceTicker(host, recovered, run)
                                 listThreads()
                                 refreshThread()
                                 listPending()
                             }
-                            startReader(host, replacement)
-                            return@launch
                         }
-                        replacement.close()
-                        return@launch
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        if (connections[host.key] === active && selectedHost?.key == host.key) {
-                            status = "电脑连接中断。请刷新状态后重试。"
-                        }
+                        startReader(host, recovered)
                         return@launch
                     }
+                    recovered?.let { runCatching { it.close() } }
+                    if (connections.remove(host.key, active)) {
+                        runCatching { active.close() }
+                        withContext(Dispatchers.Main) {
+                            if (selectedHost?.key == host.key && (connection == null || connection === active)) {
+                                connection = null
+                                transportEvidence = null
+                                loading = false
+                                evidenceTicker?.cancel()
+                                status = "电脑连接中断，请点击刷新或等待网络恢复后重连。"
+                            }
+                        }
+                    }
+                    return@launch
                 }
             }
         }
@@ -814,6 +891,8 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
 
     private fun resetSelection() {
         generation++
+        connectJob?.cancel()
+        evidenceTicker?.cancel()
         selectedHost = null
         selectedHarness = null
         target = null
@@ -826,11 +905,16 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         draft = ""
         unknown = false
         canConfirm = false
+        showArchived = false
+        transportEvidence = null
         loading = false
         status = null
     }
 
     override fun onCleared() {
+        runCatching { networkObserver.close() }
+        connectJob?.cancel()
+        evidenceTicker?.cancel()
         readers.values.forEach(Job::cancel)
         connections.values.forEach(Closeable::close)
         connections.clear()

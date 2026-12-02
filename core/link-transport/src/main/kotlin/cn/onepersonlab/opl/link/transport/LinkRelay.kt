@@ -129,6 +129,10 @@ internal class LinkRelay(
             }
             "ping" -> { require(payload.text("nonce").isNotEmpty()); send("pong", payload) }
             "pong" -> Unit
+            "error", "connect.rejected" -> when (payload["code"]?.string) {
+                "TOKEN_EXPIRED", "AUTH_INVALID", "UNAUTHORIZED", "AUTH_REQUIRED" -> finish(HostError(401))
+                else -> close()
+            }
             else -> throw IOException("连接已结束")
         }
     }
@@ -177,6 +181,8 @@ internal class LinkRelay(
                         else native.start(ice, turn, if (ice.isEmpty()) minOf(4000L, rtcTimeoutMs) else rtcTimeoutMs)
                     }
                 }
+            } catch (error: HostError) {
+                synchronized(this) { finish(error) }
             } catch (_: Exception) { synchronized(this) { finish(IOException("无法获取连接授权")) } }
         }
     }
@@ -250,7 +256,9 @@ internal class LinkRelay(
         catch (_: Exception) { close() }
     }
     override fun onMessage(webSocket: WebSocket, bytes: ByteString) = close()
-    override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = close()
+    @Synchronized override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+        if (response?.code == 401) finish(HostError(401)) else close()
+    }
     override fun onClosing(webSocket: WebSocket, code: Int, reason: String) = close()
     override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = close()
     @Synchronized override fun close() = finish(IOException("与电脑的连接已关闭"))

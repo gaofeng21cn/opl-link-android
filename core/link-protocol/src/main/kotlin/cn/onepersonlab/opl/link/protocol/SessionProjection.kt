@@ -36,13 +36,52 @@ data class CanonicalThread(
         ).map { Regex(it, RegexOption.IGNORE_CASE) }
         private val manySlashes = Regex("/{2,}")
         private val millisThreshold = BigDecimal("10000000000")
+        private val userRequest = Regex("""(?iU)<USER_REQUEST>\s*([\s\S]*?)\s*</USER_REQUEST>""")
+        private val hiddenTags = listOf(
+            "system-reminder", "available_skills", "skill_content", "ADDITIONAL_METADATA",
+            "USER_SETTINGS_CHANGE", "CONTEXT_SUMMARY", "SYSTEM_MESSAGE", "proposed_plan", "task_notification",
+        )
+        private val hiddenBlocksAndTails = hiddenTags.flatMap { tag ->
+            listOf(
+                Regex("""(?i)<${tag}\b[^>]*>[\s\S]*?</${tag}>"""),
+                Regex("""(?i)<${tag}\b[^>]*>[\s\S]*$"""),
+            )
+        }
+        private val strayTag = Regex("""(?i)</?(?:USER_REQUEST|${hiddenTags.joinToString("|")})[^>]*>""")
+        private val lineNoise = listOf(
+            Regex("""(?im)^.*(?:The current local time is:|The user changed setting\b|Time sampled while preparing turn\b|Browser time zone for this request:|Elapsed since the preceding model-visible message:)[^\n]*$"""),
+            Regex("""(?imU)^(?:(?:user|用户)\s*[:：]\s*)?\[model changed:[^\]]*\]\s*$"""),
+            Regex("""(?im)^(?:以下是先前会话记录.*|The following information describes your current session:.*|Current working directory:.*|Current DSH .*|Current DeepSeek Harness .*|Approval prompts are disabled.*|You are the root agent.*|To message other agents.*|Use list_agents.*|Instructions from:.*|A skill is a reusable set of.*)$"""),
+        )
+        private val rolePrefix = Regex("""(?iU)^(?:user|assistant|用户)\s*[:：]\s*""")
+        private val headingPrefix = Regex("""(?U)^#+\s*""")
+        private val whitespace = Regex("""(?U)\s+""")
+        private val boilerplateHeading = Regex(
+            """(?i)^(?:#{1,6}\s*)?(?:user\s+prompt|user\s+request|会话上下文|context\s+summary|当前用户请求|current\s+user\s+request)\s*[:：]?$""",
+        )
+        private val punctuationOnly = Regex("""^["'“”‘’.,:;!?-]+$""")
+
+        fun sanitizeDisplayText(raw: String): String {
+            var text = raw.replace("\r\n", "\n").replace('\r', '\n')
+            userRequest.find(text)?.let { text = it.groupValues[1] }
+            for (pattern in hiddenBlocksAndTails) text = pattern.replace(text, "")
+            text = strayTag.replace(text, "")
+            for (pattern in lineNoise) text = pattern.replace(text, "")
+            return text.lineSequence().map { rawLine ->
+                val unprefixed = headingPrefix.replace(rolePrefix.replace(rawLine, ""), "")
+                whitespace.replace(unprefixed, " ").trim()
+            }.firstOrNull { line ->
+                line.isNotEmpty() && !boilerplateHeading.matches(line) && !punctuationOnly.matches(line)
+            }.orEmpty()
+        }
 
         fun decode(value: JsonValue): CanonicalThread {
             val id = sequenceOf("canonicalThreadId", "canonical_thread_id", "id", "threadId")
                 .mapNotNull { value[it]?.string }.firstOrNull { it.isNotBlank() }
                 ?: throw WireException("Missing canonical thread ID")
             val title = sequenceOf("name", "title", "summary", "preview")
-                .mapNotNull { value[it]?.string }.firstOrNull()?.ifEmpty { "新对话" } ?: "新对话"
+                .mapNotNull { value[it]?.string }.map(::sanitizeDisplayText).firstOrNull { it.isNotEmpty() }
+                ?: "新对话"
             val workspace = (value["workspace"]?.string ?: value["cwd"]?.string).orEmpty().trim()
             val extra = value["extra"]
             val projectId = sequenceOf(

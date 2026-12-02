@@ -89,7 +89,7 @@ class LocalRuntimeForegroundService : Service() {
         )
         val stop = stopActionPendingIntent(this)
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setSmallIcon(R.drawable.ic_stat_opl_link)
             .setContentTitle("OPL Link 本机节点")
             .setContentText(message)
             .setContentIntent(openApp)
@@ -103,12 +103,10 @@ class LocalRuntimeForegroundService : Service() {
     private fun stopFromNotification(startId: Int) {
         worker.execute {
             stopRuntimeSynchronously()
-            runOnUiThread {
-                runCatching {
-                    runBlocking { (application as LinkApplication).localRuntimeManager?.refresh() }
-                }
-                finishForegroundService(startId)
+            runCatching {
+                runBlocking { (application as LinkApplication).localRuntimeManager?.refresh() }
             }
+            runOnUiThread { finishForegroundService(startId) }
         }
     }
 
@@ -119,15 +117,11 @@ class LocalRuntimeForegroundService : Service() {
             updateNotification("本机 OPL App 正在运行")
             return
         }
-        worker.execute {
-            stopRuntimeSynchronously()
-            runOnUiThread {
-                runCatching {
-                    runBlocking { (application as LinkApplication).localRuntimeManager?.refresh() }
-                }
-                finishForegroundService(0)
-            }
+        stopRuntimeSynchronously()
+        runCatching {
+            runBlocking { (application as LinkApplication).localRuntimeManager?.refresh() }
         }
+        runOnUiThread { finishForegroundService(0) }
     }
 
     private fun stopRuntimeSynchronously() {

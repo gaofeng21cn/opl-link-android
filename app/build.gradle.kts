@@ -21,8 +21,8 @@ android {
         applicationId = "cn.onepersonlab.opl.link"
         minSdk = 29
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.1"
+        versionCode = 3
+        versionName = "0.2.2"
         ndk.abiFilters += "arm64-v8a"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -63,10 +63,6 @@ android {
         if (variant.name == "localHostRelease") variant.enable = false
     }
 
-    packaging {
-        jniLibs.useLegacyPackaging = true
-    }
-
     buildFeatures {
         buildConfig = true
         compose = true
@@ -75,6 +71,13 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
+    }
+}
+
+androidComponents.onVariants { variant ->
+    when (variant.productFlavors.firstOrNull { it.first == "distribution" }?.second) {
+        "base" -> variant.packaging.jniLibs.useLegacyPackaging.set(false)
+        "localHost" -> variant.packaging.jniLibs.useLegacyPackaging.set(true)
     }
 }
 

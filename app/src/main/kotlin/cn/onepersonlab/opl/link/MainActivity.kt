@@ -7,6 +7,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import cn.onepersonlab.opl.link.transport.LinkRepository
 import cn.onepersonlab.opl.link.ui.AppRoot
 import cn.onepersonlab.opl.link.ui.CompanionModel
@@ -19,8 +22,8 @@ class MainActivity : ComponentActivity() {
     private val repository get() = app.repository
     private val model by viewModels<CompanionModel> { LinkModelFactory(repository) }
     private val localRuntimeManager get() = app.localRuntimeManager
-    private var pairingLink: String? = null
-    private var externalShare: Intent? = null
+    private var pairingLink by mutableStateOf<String?>(null)
+    private var externalShare by mutableStateOf<Intent?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

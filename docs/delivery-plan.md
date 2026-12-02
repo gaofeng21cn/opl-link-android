@@ -1,10 +1,10 @@
 # OPL Link Android 交付计划与验收门禁
 
-跨仓产品定位与机器合同以 [`one-person-lab-app`](https://github.com/gaofeng21cn/one-person-lab-app) 为准。Android 统一以 OPL Link 作为产品入口，基础形态是面向独立 OPL Link Host 和 OPL App 内置 Host 的多 Harness 远程伴侣。本机 Codex 节点在设备列表中作为可选独立 Host，平板 Studio 工作台在本机节点启用后按需进入，二者均须单独满足上游合同和运行时资格。路线依据见[通用宿主设计](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/docs/product/opl-link-universal-host.md)、[Android 本机节点合同](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-android-local-host.json)与[跨仓规划](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/docs/product/opl-link-android-plan.md)。
+跨仓产品定位与机器合同以 [`one-person-lab-app`](https://github.com/gaofeng21cn/one-person-lab-app) 为准。全生态现已确立 **P0 Cloud Web（[`https://remote.medopl.com`](https://remote.medopl.com) PWA + Host + Service）→ P1 iOS / macOS（`opl-link`）→ P2 Android（本仓，非日常维护、按需批量对齐发版）** 的优先级分层：Android 手机/平板用户日常首选推荐直接通过浏览器将 Cloud Web 安装为 PWA；本原生仓库继续面向需要系统 Keystore、Share Sheet、原生 WebRTC 穿透与离线草稿的用户提供远程伴侣 APK（`baseRelease`）。本机 Codex 节点与平板 Studio 工作台在契约层保留，产品化进入**暂缓观察（Deferred / Experimental）**。路线依据见[通用宿主设计](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/docs/product/opl-link-universal-host.md)、[Android 本机节点合同](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-android-local-host.json)与[跨仓规划](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/docs/product/opl-link-android-plan.md)。
 
 ## 当前基线
 
-截至 2026-12-01，Android 的五模块工程与 JVM 协议核心已随 PR #2 合入 `main`。远程伴侣主线已实现，并形成经签名和 AVD 验证的本地候选。线上账号发现、OPL App 内置 Host、TURN/P2P 与断线恢复仍待实际验收，公开灰度尚未发布。账号发现已明确允许 Android 仅调用固定的 `POST https://cloud.medopl.com/api/v2/client/service-grant`，以 Gateway 账号凭据换取 Relay 专用授权。扫码配对保留为独立入口。
+截至 2026-12-02，Android 远程伴侣已通过 GitHub Releases 公开发布预发布版 **`v0.2.1-beta.1`**（签名 `app-base-release.apk`），并已同步推进真机封板硬化版 **`v0.2.2-beta.1`**：补齐断线自愈退避重连与 `NetworkObserver` 切网监听、热启动 Deep Link / Share Intent 响应、手机单栏 `BackHandler`、全分辨率拍照识别配对二维码、正式 Adaptive Icon、`base` 变体未压缩 16 KiB `.so` 打包、Cloud Grant 瞬时故障兼容回退、Relay 401 刷新重连、顶栏连接路径胶囊与流量诊断、`Codex / AGY / DSH` 精简标签、消息头部噪点清洗以及全四套 JVM 单测入 CI。线上账号发现通过固定 `POST https://cloud.medopl.com/api/v2/client/service-grant`（含主线一致的瞬时 404/5xx/网络降级），扫码配对保留为独立入口；真机、HyperOS 与外部网络表现继续通过 GitHub Releases 灰度反馈收集 `beta_physical_device_readback`。
 
 远程主线按电脑、Harness 与 canonical thread 路由，并兼容独立 OPL Link Host 和 OPL App 内置 Host。Antigravity Desktop 保持只读，用户显式接力时由 Antigravity CLI 创建自己的会话。操作入口服从 Host 的 Harness 能力、在线状态和会话 `readOnly`。移动端按需读取、分页、压缩与加密只读缓存只影响加载方式，不改变 Host 的会话权威。
 
@@ -25,13 +25,13 @@
 | **远程伴侣基础** | `WP-1.1` | **已合入 `main`**。五模块工程与 JVM 协议核心。 | `:core:link-protocol:test`、Node Noise 互通和 `npm test` 通过。 |
 | **远程连接与账号** | `WP-1.2` | **实现已接入，线上账号闭环待补**。Gateway 登录、双重验证、唯一 Cloud service-grant、电脑发现、120 秒扫码配对、Keystore、Noise、WSS Relay、路径切换与未知写入保护已实现；隔离 Host/Relay 已验证扫码配对、只读会话、Harness 能力拒写和分片附件。 | 实测线上 Cloud grant 发现、撤销与刷新；通过独立 Host 和 OPL App 内置 Host 补齐授权生命周期、直连/TURN 路径及断线恢复回读。 |
 | **原生会话体验** | `WP-1.3` | **实现完成，交互覆盖持续补齐**。多 Harness 目录、线程分页/按需读取、审批和结构化问题、模型选择、附件、工作区浏览/下载分享、自适应布局已实现；手机/平板基础 UI instrumentation、远端多片上传、`If-Match` 分段下载及本机 DocumentsProvider/SAF instrumentation 通过。 | 继续覆盖真实 Host 能力矩阵、审批与结构化提问交互、工作区系统文件保存/分享，并验证旋转/窗口变化时会话、草稿与滚动状态连续。 |
-| **远程伴侣资格** | `WP-1.4` | **候选已验证，公开灰度未发布**。本机 `baseRelease` 已由固定 JKS 签名并通过 APK 检查，在平板 API 35 AVD 安装启动；手机/平板基础 UI 和真实隔离 Host/Relay 流程通过。当前没有公开 APK 或 Release。 | 用专用账号完成线上发现，补齐设备/网络路径与状态恢复覆盖后，按用户明确的发布指令运行 `publish-beta.sh` 并回读 Release 附件。 |
+| **远程伴侣资格** | `WP-1.4` | **Beta 已公开发布，进入 P2 低频维护**。`v0.2.1-beta.1` 已发布至 GitHub Releases；`v0.2.2-beta.1` 完成断线重连、扫码、返手势、图标、Cloud Grant 容错、路径胶囊与 CI 全量单测收口。后续仅在外部需求或重大协议演进时批量同步。 | `baseRelease` 签名、未压缩 16 KiB `.so` 校验与 Release 附件回读通过；真机表现持续收集 `beta_physical_device_readback`。 |
 | **本机节点合同** | `WP-2.0` | **已完成**。上游 Android 本机节点合同已合入 `one-person-lab-app`，并与远程伴侣能力解耦。 | 生产实现遵循合同的运行时清单信任、私有工作区、独立设备身份、局部失败降级和显式启用约束。 |
-| **本机运行时产物** | `WP-2.1` | **签名产物、Android 验证器及应用生命周期已接入**。`opl-studio` canonical main `17c453948becda4466100aca4b2c5fd6471c86e1` 已修复 manifest 展开字节计数，并交付 Studio 0.1.19 / Codex 0.172.0。固定 Ed25519 SSHSIG、manifest 字段、归档大小、SHA-256 与完整 tar/gzip 内容均已验证；Android 应用已在 API 35 AVD 实际导入、验签、解包、安装、启动并完成 health。当前归档仅存构建机临时目录，尚未发布 runtime tag 或 Release。 | 通过可信分发提供运行时，并在 Android 应用路径完成签名验证、安装启动和失败清理；保持本机节点生产启用门禁。 |
-| **本机节点与工作区** | `WP-2.2` | **本机 Host 最小链路已通过 AVD 端到端验收**。真实归档的私有安装、启动、health、Link bootstrap、Framework 状态、Codex app-server 初始化、通知停止、凭据清理、进程收敛和 15 分钟 Doze 恢复均通过。真实账号回合未执行，DNS 变化、断网和升级回滚也尚待覆盖。 | 补齐登录后 Codex 文件操作、工作区读写、DNS、断网和升级回滚，且确认本机启动失败不影响远程 Host。 |
-| **平板工作台** | `WP-2.3` | **实现和 `/first-run` AVD 首屏验收已通过**。真实签名 Studio 中，同源鉴权 WebView 已实际渲染 React 根节点与 renderer.js；同源受限入口、CSP、停止入口均已覆盖。SAF 文件选取与返回键仍需真机化交互回归。 | AVD 覆盖本机鉴权 WebView、SAF 文件选择、返回手势、主机切换隔离及运行时停止。 |
-| **本机节点发布** | `WP-2.4` | **被资格门禁阻塞**。离线工作、保活、完整卸载和侧载灰度等完整门禁尚未开始验收。 | 只有运行时 manifest、Phase 0 Go 与本机节点 AVD 验收全部通过后，才可启用生产入口或发布 `localHost` 灰度。 |
-| **手机扩展** | `WP-3.x` | **按需规划**。按上游扩展合同逐项加入请求级手机能力。 | 扩展默认关闭、逐请求显式选择、发送后清除，局部失败不阻塞远程会话主链路。 |
+| **本机运行时产物** | `WP-2.1` | **已暂缓（Deferred / Experimental）**。Studio `0.1.19` 签名归档验签与 AVD 启动已验证可行，当前解包约 2.59 GB；鉴于 Android 为 P2 定位，暂停继续向 `opl-studio` 0.2.3+ 追发 rootfs 与建公共分发通道。 | 仅在收到明确外部离线需求或 AVF 方案替代 PRoot 时重启瘦身与公共分发。 |
+| **本机节点与工作区** | `WP-2.2` | **已暂缓（核心 AVD 链路已证可行）**。私目录安装、health、bootstrap、`opld`、`codex app-server`、通知停止、15 分钟 Doze 与已归档清理均通过；真实登录对话、DNS 动态同步与升级回滚随 Phase 2 暂缓。 | 解冻重启时补齐真实登录 Codex 回合、动态 DNS、切网及双版本升级回滚，且不阻塞远程 Host。 |
+| **平板工作台** | `WP-2.3` | **已暂缓（`/first-run` AVD 首屏已证可行）**。鉴权 WebView、同源 CSP、SAF 上传与返回键关闭已实现并验证首屏。 | 解冻重启时补齐完整交互回归与真机反馈。 |
+| **本机节点发布** | `WP-2.4` | **长期门禁关闭（暂缓）**。`localHostRelease` 继续禁用，不作公开侧载发布，直至 Phase 2 解冻触发。 | 只有 Phase 2 解冻且运行时 manifest、Phase 0 Go 与真机安全验收全部通过后才可启用。 |
+| **手机扩展** | `WP-3.x` | **P2 定位下已搁置（Deferred Non-goal）**。保留系统 Share Sheet 文本/文件分享与附件选取器上传；日历、提醒、位置、通知/无障碍等高敏扩展暂不推进。 | 如后续启用，仍严格遵守请求级显式授权、发送即清与不阻塞主链路边界。 |
 
 远程伴侣是当前主线。本机节点的 PRoot、ARM64 rootfs 和 WebView 不作为远程伴侣的启动或发布前置条件。
 

@@ -24,19 +24,21 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Install pinned Noise test peer
         run: npm install --prefix "$RUNNER_TEMP/opl-clatter-interop" --save-exact @lukeburns/clatterjs@1.0.0
-      - name: Test JVM protocol and live Noise interop
-        env:
-          OPL_NOISE_NODE_MODULE_ROOT: ${{ runner.temp }}/opl-clatter-interop
-        run: ./gradlew :core:link-protocol:test
-      - name: Build and check arm64 debug APKs
+      - name: Set up Android SDK
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          export ANDROID_HOME="$SDK_ROOT"
           SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
           if [ ! -d "$SDK_ROOT/platforms/android-35" ] || [ ! -d "$SDK_ROOT/build-tools/35.0.0" ]; then
             yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
             "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platforms;android-35" "build-tools;35.0.0"
           fi
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+      - name: Test protocol, transport, local runtime, and Companion
+        env:
+          OPL_NOISE_NODE_MODULE_ROOT: ${{ runner.temp }}/opl-clatter-interop
+        run: ./gradlew :core:link-protocol:test :core:link-transport:testDebugUnitTest :core:local-runtime:testDebugUnitTest :feature:companion-ui:testDebugUnitTest
+      - name: Build and check arm64 debug APKs
+        run: |
           ./gradlew :app:assembleBaseDebug :app:assembleLocalHostDebug
           ./scripts/android/check-apk.sh app/build/outputs/apk/base/debug/app-base-debug.apk
           ./scripts/android/check-apk.sh app/build/outputs/apk/localHost/debug/app-localHost-debug.apk

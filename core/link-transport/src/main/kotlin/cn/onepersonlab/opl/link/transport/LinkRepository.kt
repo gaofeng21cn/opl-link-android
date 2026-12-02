@@ -7,6 +7,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.Closeable
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
@@ -22,6 +23,8 @@ class LinkRepository(context: Context, private val localHostEnabled: Boolean = f
     val threadCache = ThreadCache(app, vault)
     val account: GatewayAccount by lazy { GatewayAccount(this) }
     @Volatile private var localHostPort: Int? = null
+
+    fun observeNetwork(onChanged: () -> Unit): Closeable = NetworkObserver(app, onChanged)
 
     fun uiState(key: String): JsonValue? = vault.get(uiKey(key))
     fun putUiState(key: String, value: JsonValue) = vault.put(uiKey(key), value)
@@ -161,14 +164,26 @@ class LinkRepository(context: Context, private val localHostEnabled: Boolean = f
         require(host.token.isNotEmpty()) { "请重新授权这台电脑。" }
         val authorized = authorized(host)
         active.remove(key)?.close()
-        val connection = open(authorized)
+        val connection = try {
+            openAndBootstrap(authorized)
+        } catch (error: HostError) {
+            if (error.status != 401 || authorized.refresh.isEmpty() ||
+                authorized.refreshUntil <= System.currentTimeMillis()) throw error
+            val renewed = authorized(authorized.copy(access = "", accessUntil = 0))
+            openAndBootstrap(renewed)
+        }
+        active[key] = connection
+        connection
+    }
+
+    private fun openAndBootstrap(host: PairedHost): HostConnection {
+        val connection = open(host)
         try {
             val capabilities = connection.bootstrap()
-            if (capabilities.name != authorized.name) save(authorized.copy(name = capabilities.name))
-            active[key] = connection
-            connection
+            if (capabilities.name != host.name) save(host.copy(name = capabilities.name))
+            return connection
         } catch (error: Exception) {
-            connection.close()
+            runCatching { connection.close() }
             throw error
         }
     }

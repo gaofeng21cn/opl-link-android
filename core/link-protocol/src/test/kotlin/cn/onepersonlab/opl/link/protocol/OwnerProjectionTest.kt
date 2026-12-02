@@ -86,6 +86,61 @@ class OwnerProjectionTest {
     }
 
     @Test
+    fun canonicalTitleUsesFirstCleanFieldAndExtractsUserRequest() {
+        val threads = CanonicalDirectory.decode(json("""
+            [
+              {"id":"request","name":"<SYSTEM_MESSAGE>hidden</SYSTEM_MESSAGE>","title":"preview<user_request>\r\n用户： ## 修复\t连接\r补充信息</USER_REQUEST>trailer","summary":"Other title"},
+              {"id":"preview","name":"","title":"user request","summary":"!?!","preview":"assistant: 正常标题"},
+              {"id":"empty","preview":"Current DSH session: test"}
+            ]
+        """.trimIndent()))
+
+        assertEquals(listOf("修复 连接", "正常标题", "新对话"), threads.map(CanonicalThread::title))
+    }
+
+    @Test
+    fun canonicalTitleDropsNestedHiddenBlocksAndDanglingTags() {
+        val raw = """
+            <system-reminder source="owner"><available_skills>
+            <skill_content>Hidden details</skill_content>
+            </available_skills></system-reminder>
+            </task_notification>
+            <USER_REQUEST source="owner">Keep this<ADDITIONAL_METADATA>Hide the dangling tail
+        """.trimIndent()
+
+        assertEquals("Keep this", CanonicalThread.sanitizeDisplayText(raw))
+    }
+
+    @Test
+    fun canonicalTitleDropsSessionAndDshPreamblesAndMetadata() {
+        val raw = """
+            以下是先前会话记录。
+            The following information describes your current session:
+            Current working directory: /tmp
+            Current DSH harness: test
+            Current DeepSeek Harness session: test
+            Approval prompts are disabled.
+            You are the root agent.
+            To message other agents, use the tool.
+            Use list_agents to inspect agents.
+            Instructions from: /tmp/AGENTS.md
+            A skill is a reusable set of instructions.
+            Metadata: The current local time is: 12:00
+            The user changed setting verbosity
+            Time sampled while preparing turn
+            Browser time zone for this request: UTC
+            Elapsed since the preceding model-visible message: 2s
+            用户：[MODEL CHANGED: demo]
+            ### Current user request:
+            "?!"
+            assistant: ## Open the host
+            Follow-up detail
+        """.trimIndent()
+
+        assertEquals("Open the host", CanonicalThread.sanitizeDisplayText(raw))
+    }
+
+    @Test
     fun cursorlessDeltasCoalesceIntoRereadsAndCannotMutateRecoveredSnapshots() {
         var now = 0L
         val session = SessionProjection(clockMillis = { now })
