@@ -75,7 +75,8 @@ internal object LinkRtcRoutes {
         call.timeout().timeout(8, TimeUnit.SECONDS)
         return try {
             call.execute().use { response ->
-                if (response.code in setOf(401,403)) throw IllegalStateException("电脑授权已失效，请重新连接")
+                if (response.code == 401) throw HostError(401)
+                if (response.code == 403) throw IllegalStateException("电脑授权已失效，请重新连接")
                 if (response.code in 300..399) throw IllegalStateException("连接服务重定向已拒绝")
                 if (response.code != 200) return emptyList()
                 val source = requireNotNull(response.body).source()
@@ -84,6 +85,8 @@ internal object LinkRtcRoutes {
                 require(rows.size <= 32)
                 rows.map(RtcIceServer::decode)
             }
+        } catch (error: HostError) {
+            throw error
         } catch (_: IOException) {
             // Host-only candidates are still usable on the local network.
             emptyList()

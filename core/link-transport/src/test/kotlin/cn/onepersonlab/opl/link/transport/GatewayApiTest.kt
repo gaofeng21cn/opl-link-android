@@ -11,6 +11,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import java.io.IOException
 import java.time.Instant
+import javax.net.ssl.SSLHandshakeException
 
 class GatewayApiTest {
     private val access = "test-gateway-session"
@@ -25,14 +26,15 @@ class GatewayApiTest {
             val request = chain.request()
             val (status, body) = reply(request)
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(status).message("Test")
+                .apply { if (status == 307) header("Location", "https://unrelated.invalid/grant") }
                 .body(body.toResponseBody("application/json".toMediaType())).build()
         }.build()
         return GatewayApi(http)
     }
 
     private fun grantResponse(actor: String = "42", origin: String = "https://link.medopl.com",
-                              expiry: Instant = now.plusSeconds(120)) =
-        """{"service":"link_relay","enabled":true,"actor_id":"$actor","origin":"$origin","expires_at":"$expiry","grant_token":"$relayGrant"}"""
+                              expiry: String = now.plusSeconds(120).toString(), enabled: Boolean = true) =
+        """{"service":"link_relay","enabled":$enabled,"actor_id":"$actor","origin":"$origin","expires_at":"$expiry","grant_token":"$relayGrant"}"""
 
     @Test fun gatewayLoginChallengeIdentityAndScopedHostDiscoveryUseTheirOwnRecipients() {
         val routes = mutableListOf<String>()
@@ -65,7 +67,7 @@ class GatewayApiTest {
         val challenge = client.login("x@example.test", "test password").text("temp_token")
         val accessToken = client.verify(challenge, "123456").text("access_token")
         val profile = client.identity(accessToken)
-        val (accountScope, hosts) = client.directory(client.grant(profile.id, accessToken))
+        val (accountScope, hosts) = client.directory(checkNotNull(client.grant(profile.id, accessToken)))
         assertEquals("42", profile.id)
         assertEquals(scope, accountScope)
         assertEquals(GatewayHost(scope, id, "Test Host", true, pin), hosts.single())
@@ -74,12 +76,35 @@ class GatewayApiTest {
     }
 
     @Test fun serviceGrantRequiresExactAccountOriginAndFreshExpiry() {
-        for (response in listOf(grantResponse(actor = "43"), grantResponse(origin = "https://unrelated.invalid"),
-            grantResponse(expiry = now.minusSeconds(1)))) {
+        val invalid = listOf(
+            grantResponse(actor = "43"),
+            grantResponse(origin = "https://unrelated.invalid"),
+            grantResponse(expiry = now.minusSeconds(1).toString()),
+            grantResponse(expiry = "malformed timestamp"),
+            grantResponse(enabled = false),
+            "{}",
+            "{",
+        )
+        for (response in invalid) {
             assertThrows(IOException::class.java) { api { 200 to response }.grant("42", access) }
         }
-        val missing = api { 404 to """{"error":"unknown_service"}""" }
-        assertThrows(GatewayHttpError::class.java) { missing.grant("42", access) }
+    }
+
+    @Test fun serviceGrantFallsBackOnTransientFailures() {
+        for (status in listOf(404, 408, 429, 500, 503)) {
+            assertNull(api { status to "{}" }.grant("42", access))
+        }
+        assertNull(api { throw IOException("Network unavailable") }.grant("42", access))
+    }
+
+    @Test fun serviceGrantRejectsAuthorizationErrorsAndOtherClientFailures() {
+        for (status in listOf(400, 401, 403, 422)) {
+            val error = assertThrows(GatewayHttpError::class.java) { api { status to "{}" }.grant("42", access) }
+            assertEquals(status, error.status)
+        }
+        assertThrows(SSLHandshakeException::class.java) {
+            api { throw SSLHandshakeException("Certificate not trusted") }.grant("42", access)
+        }
     }
 
     @Test fun cloudExceptionAdmitsOnlyExactPostAndRedirectsAreRejected() {
@@ -90,7 +115,10 @@ class GatewayApiTest {
             url.replace("https://", "http://"), url.replace("cloud.", "example@cloud."))) {
             assertThrows(IllegalArgumentException::class.java) { GatewayApi.checkEndpoint("POST", invalid) }
         }
-        val redirected = api { 307 to "{}" }
+        val redirected = api {
+            assertEquals(url, it.url.toString())
+            307 to "{}"
+        }
         assertEquals(307, assertThrows(GatewayHttpError::class.java) { redirected.grant("42", access) }.status)
     }
 }

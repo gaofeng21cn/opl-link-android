@@ -106,9 +106,12 @@ class GatewayAccount(private val repo: LinkRepository) {
         val now = System.currentTimeMillis()
         grant?.takeIf { it.expiresAt > now + 30_000 }?.let { return it }
         val active = if (session.expiresAt in 1..(now + 60_000)) refresh(session) else session
-        val result = api.grant(active.profile.id, active.access)
-        grant = result
-        return result
+        api.grant(active.profile.id, active.access)?.let {
+            grant = it
+            return it
+        }
+        val fallbackUntil = if (active.expiresAt > now) minOf(active.expiresAt, now + 60_000L) else now + 60_000L
+        return IssuedGrant(active.access, fallbackUntil)
     }
 
     private fun refresh(session: Session): Session {

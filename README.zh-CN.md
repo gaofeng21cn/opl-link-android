@@ -27,7 +27,9 @@
 </p>
 
 > [!NOTE]
-> **Android APK 尚未公开发布。** OPL Link Android 是连接独立 OPL Link Host 与 OPL App 内置 Host 的多 Harness 远程伴侣。可选本机节点作为单独 Host 接入，不是远程连接的前置条件。API 35 ARM64 AVD 已通过 Android 应用导入、验签、安装并启动 Studio 0.1.19 运行时及健康检查。Link bootstrap、Framework 状态读取、Codex app-server 初始化、已鉴权 Studio `/first-run` WebView 渲染、进程清理和 15 分钟 Doze 恢复均已通过。`account/read` 正确报告需要 OpenAI 账号授权，因此尚未声称完成已登录对话。Phase 0 尚无 Go 结论，`localHostRelease` 仍禁用，公开灰度尚未发布。如果你正在寻找 iPhone / iPad 客户端，请前往 [`opl-link`](https://github.com/gaofeng21cn/opl-link)（TestFlight 外部测试 / Xcode 源码构建）。
+> **Android 端首选方案（推荐）**：直接在手机/平板浏览器打开 **[`https://remote.medopl.com`](https://remote.medopl.com)**（P0 主力 Cloud Web），在浏览器菜单中选择「添加到主屏幕」（PWA 独立窗口模式），即可零安装获得与主线同步的远程驾驶舱、WebRTC 直连/TURN/WSS Relay 与多 Harness 能力。
+>
+> **原生 Android 客户端（P2 按需对齐发版）**：签名 `app-base-release.apk`（`targetSdk 35`、未压缩 16 KiB 对齐）通过 [GitHub Releases](https://github.com/gaofeng21cn/opl-link-android/releases) 分发，适合需要原生 Keystore 凭据存储、系统 Share Sheet 分享与离线草稿的用户。实验性本机 PRoot 节点（`localHost`）已在 API 35 AVD 验证技术可行（`emulator_qualified`，`localHostRelease` 维持禁用），目前随规划调整**暂缓投入产品化**，待明确外部离线需求或 Android AVF 成熟后重启。iPhone / iPad 客户端请前往 [`opl-link`](https://github.com/gaofeng21cn/opl-link)。
 
 OPL Link Android 以一个统一的 Android OPL Link 产品入口承载手机、折叠屏和平板上的 Codex、Antigravity 与 OPL DSH 会话。基础形态连接运行独立 OPL Link Host 或 OPL App 内置 Host 的电脑，显式启用的本机节点会作为同一 OPL Link 设备列表中的另一台 Host 出现。手机始终把会话与操作路由回所属电脑和 Harness，由其保留历史、模型凭据、执行循环与权限。[通用宿主设计](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/docs/product/opl-link-universal-host.md)。
 
@@ -103,10 +105,10 @@ Android OPL Link 以一个原生入口承载通用多 Harness 远程伴侣，连
 
 | 阶段 / 平台 | 当前状态 | 说明 |
 | --- | --- | --- |
-| **当前仓库** | 远程伴侣候选已合入 `main` | 多 Harness 实现、签名 APK 候选和模拟器检查已完成。尚未公开发布 APK。 |
-| **远程伴侣（`base` APK）** | 实现已合入，验收继续进行 | 隔离 Host/Relay、手机/平板 AVD 和签名 APK 检查已通过；线上账号发现与生产 Host/网络恢复仍待验收。 |
-| **本机 Codex 与平板 Studio（`localHost` APK）** | 本机 Host 链路 AVD 通过，Phase 0 仍待完整验收 | Android 应用已安装并启动已验签 Studio 0.1.19，PRoot/Studio health、Link bootstrap、Framework 状态读取、Codex app-server 初始化、已鉴权 WebView、通知 Stop、进程清理和 15 分钟 Doze 恢复均通过。真实对话需要在 Studio `/first-run` 完成 OpenAI 登录；Phase 0 Go 与 `localHostRelease` 仍受资格门禁控制。 |
-| **iPhone & iPad (`opl-link`)** | 外部测试 / 源码构建 | 由独立仓库 [`gaofeng21cn/opl-link`](https://github.com/gaofeng21cn/opl-link) 维护与分发 |
+| **Cloud Web PWA (`remote.medopl.com`)** | **P0 日常主力首选（推荐）** | 由 [`opl-link`](https://github.com/gaofeng21cn/opl-link) `web/` 承载，支持 PWA 安装到主屏幕、移动端抽屉、远程驾驶舱与 WebRTC + Noise IK。 |
+| **原生远程伴侣（`base` APK）** | **P2 公开灰度（`GitHub Releases`）** | 正式签名 `v0.2.x-beta` APK（`targetSdk 35`、16 KiB 对齐与未压缩 `.so`），按需批量同步发版，不做日常高频跟进。 |
+| **本机 Codex 节点（`localHost` APK）** | **已证可行 / 暂缓推进（`Deferred`）** | 已在 API 35 ARM64 AVD 通过 Studio 0.1.19 导入、启动、Codex 初始化与 15 分钟 Doze 恢复；`localHostRelease` 维持禁用直至触发解冻条件。 |
+| **iPhone & iPad (`opl-link`)** | P1 外部测试 / 源码构建 | 由独立仓库 [`gaofeng21cn/opl-link`](https://github.com/gaofeng21cn/opl-link) 维护与分发。 |
 
 > Phase 1 不承诺后台 FCM 系统推送，回到前台时自动重连并同步最新状态。本地开发与自动化门禁在 Apple Silicon ARM64 Android 15/16 AVD 上执行（结论标注为 `emulator_qualified`），小米 HyperOS 后台策略等厂商 ROM 真机行为将在后续灰度期通过 [设备测试模板](.github/ISSUE_TEMPLATE/beta-device-report.md) 收集实测验证。
 

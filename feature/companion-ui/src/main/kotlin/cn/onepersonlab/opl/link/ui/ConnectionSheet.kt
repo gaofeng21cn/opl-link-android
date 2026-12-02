@@ -1,11 +1,11 @@
 package cn.onepersonlab.opl.link.ui
 
-import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -22,17 +22,21 @@ import androidx.compose.ui.unit.dp
 import cn.onepersonlab.opl.link.protocol.PairingLink
 import cn.onepersonlab.opl.link.protocol.RemoteWire
 import cn.onepersonlab.opl.link.transport.*
+import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
-import com.google.zxing.MultiFormatReader
-import com.google.zxing.RGBLuminanceSource
-import com.google.zxing.common.HybridBinarizer
-import com.google.zxing.NotFoundException
 import com.google.zxing.ChecksumException
+import com.google.zxing.DecodeHintType
 import com.google.zxing.FormatException
+import com.google.zxing.MultiFormatReader
+import com.google.zxing.NotFoundException
+import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.common.GlobalHistogramBinarizer
+import com.google.zxing.common.HybridBinarizer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.security.MessageDigest
 import java.util.Locale
 
@@ -48,17 +52,24 @@ private fun decodePairingLink(bitmap: Bitmap): String? {
     val pixels = IntArray(bitmap.width * bitmap.height)
     bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
     val source = RGBLuminanceSource(bitmap.width, bitmap.height, pixels)
-    return try {
-        MultiFormatReader().also {
-            it.setHints(mapOf(com.google.zxing.DecodeHintType.TRY_HARDER to true))
-        }.decodeWithState(BinaryBitmap(HybridBinarizer(source))).text
-    } catch (_: NotFoundException) {
-        null
-    } catch (_: ChecksumException) {
-        null
-    } catch (_: FormatException) {
-        null
+    val hints = mapOf(
+        DecodeHintType.TRY_HARDER to true,
+        DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
+    )
+    for (binary in listOf(BinaryBitmap(HybridBinarizer(source)), BinaryBitmap(GlobalHistogramBinarizer(source)))) {
+        val reader = MultiFormatReader().apply { setHints(hints) }
+        val text = try {
+            reader.decodeWithState(binary).text
+        } catch (_: NotFoundException) {
+            null
+        } catch (_: ChecksumException) {
+            null
+        } catch (_: FormatException) {
+            null
+        }
+        if (text != null) return text
     }
+    return null
 }
 
 private fun decodeSelectedImage(context: android.content.Context, uri: android.net.Uri): Bitmap? {
@@ -156,15 +167,32 @@ internal fun ConnectionSheet(
         if (profile != null && !showPair) discover()
     }
 
-    val scanPicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bitmap ->
-        if (bitmap == null) {
+    var captureFile by remember { mutableStateOf<File?>(null) }
+    var captureUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    val scanPicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { captured ->
+        val file = captureFile
+        val uri = captureUri
+        captureFile = null
+        captureUri = null
+        if (!captured || uri == null) {
+            file?.delete()
             feedback = "已取消相机拍摄。也可以从相册选择二维码，或粘贴配对链接。"
         } else {
             launchWork("相机图像没有清晰的 OPL Link 配对码，请从相册选择原图或粘贴链接。") {
-                val raw = withContext(Dispatchers.Default) { decodePairingLink(bitmap) }
-                bitmap.recycle()
-                if (raw == null) feedback = "没有识别到配对码，请重新拍摄、选择二维码原图或粘贴链接。"
-                else acceptInput(raw)
+                try {
+                    val bitmap = withContext(Dispatchers.IO) { decodeSelectedImage(context, uri) }
+                    if (bitmap == null) {
+                        feedback = "无法读取拍摄的图片。"
+                    } else {
+                        val raw = withContext(Dispatchers.Default) {
+                            try { decodePairingLink(bitmap) } finally { bitmap.recycle() }
+                        }
+                        if (raw == null) feedback = "没有识别到配对码，请重新拍摄、选择二维码原图或粘贴链接。"
+                        else acceptInput(raw)
+                    }
+                } finally {
+                    file?.delete()
+                }
             }
         }
     }
@@ -179,8 +207,9 @@ internal fun ConnectionSheet(
                 if (bitmap == null) {
                     feedback = "无法读取所选图片。"
                 } else {
-                    val raw = withContext(Dispatchers.Default) { decodePairingLink(bitmap) }
-                    bitmap.recycle()
+                    val raw = withContext(Dispatchers.Default) {
+                        try { decodePairingLink(bitmap) } finally { bitmap.recycle() }
+                    }
                     if (raw == null) feedback = "没有识别到配对码，请重新选择清晰的二维码原图。"
                     else acceptInput(raw)
                 }
@@ -188,9 +217,27 @@ internal fun ConnectionSheet(
         }
     }
     fun scanPair() {
+        val tempFile = runCatching {
+            val directory = File(context.cacheDir, "qr-capture").apply { mkdirs() }
+            File.createTempFile("qr-", ".jpg", directory)
+        }.getOrNull()
+        val uri = tempFile?.let { file ->
+            runCatching { FileProvider.getUriForFile(context, "${context.packageName}.files", file) }.getOrNull()
+        }
+        if (tempFile == null || uri == null) {
+            tempFile?.delete()
+            feedback = "无法准备拍照临时文件，请从相册选择二维码或粘贴链接。"
+            return
+        }
+        captureFile?.delete()
+        captureFile = tempFile
+        captureUri = uri
         try {
-            scanPicture.launch(null)
+            scanPicture.launch(uri)
         } catch (_: ActivityNotFoundException) {
+            captureFile?.delete()
+            captureFile = null
+            captureUri = null
             feedback = "设备没有可用的相机。也可以从相册选择二维码或粘贴配对链接。"
         }
     }

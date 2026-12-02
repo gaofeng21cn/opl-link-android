@@ -12,6 +12,7 @@ import java.io.IOException
 import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
 
 data class GatewayProfile(val id: String, val email: String)
 data class GatewayHost(
@@ -59,13 +60,28 @@ internal class GatewayApi(client: OkHttpClient) {
         request(GATEWAY_AUTH + "logout", obj("refresh_token" to str(refresh)), access)
     }
 
-    fun grant(actorId: String, access: String): IssuedGrant {
-        val value = request(CLOUD_GRANT, obj("service" to str("link_relay"), "scope" to str("device:enroll")), access)
-        val expiry = Instant.parse(value.text("expires_at")).toEpochMilli()
+    fun grant(actorId: String, access: String): IssuedGrant? {
+        val value = try {
+            request(CLOUD_GRANT, obj("service" to str("link_relay"), "scope" to str("device:enroll")), access)
+        } catch (error: GatewayHttpError) {
+            if (error.status in setOf(404, 408, 429) || error.status >= 500) return null
+            throw error
+        } catch (error: IOException) {
+            if (error is GatewayError || error is SSLException) throw error
+            return null
+        } catch (error: WireException) {
+            throw IOException("主机发现授权无效。", error)
+        }
+        val expiry = value["expires_at"]?.string?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
         if (value["enabled"]?.boolean != true || value["service"]?.string != "link_relay" ||
             value["actor_id"]?.string != actorId || value["origin"]?.string != OriginPolicy.RELAY_ORIGIN ||
-            expiry <= System.currentTimeMillis()) throw GatewayError("主机发现授权无效。")
-        return IssuedGrant(token(value, "grant_token"), expiry)
+            expiry == null || expiry <= System.currentTimeMillis()) throw GatewayError("主机发现授权无效。")
+        val grantToken = try {
+            token(value, "grant_token")
+        } catch (error: WireException) {
+            throw IOException("主机发现授权无效。", error)
+        }
+        return IssuedGrant(grantToken, expiry)
     }
 
     fun directory(grant: IssuedGrant): Pair<String, List<GatewayHost>> {
@@ -98,8 +114,8 @@ internal class GatewayApi(client: OkHttpClient) {
         if (body != null) request.post(RemoteWire.encode(body).toRequestBody("application/json".toMediaType()))
         return http.newCall(request.build()).execute().use { response ->
             if (!response.isSuccessful) throw GatewayHttpError(response.code)
-            val source = response.body?.source() ?: throw IOException("账号服务响应为空。")
-            if (source.request(RESPONSE_LIMIT.toLong() + 1)) throw IOException("账号服务响应超过大小限制。")
+            val source = response.body?.source() ?: throw GatewayError("账号服务响应为空。")
+            if (source.request(RESPONSE_LIMIT.toLong() + 1)) throw GatewayError("账号服务响应超过大小限制。")
             val bytes = source.readByteArray()
             if (bytes.isEmpty() && response.code == 204) JsonValue.Null else RemoteWire.decode(bytes, RESPONSE_LIMIT)
         }
