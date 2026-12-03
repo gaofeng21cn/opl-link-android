@@ -131,6 +131,7 @@ internal class LinkRelay(
             "pong" -> Unit
             "error", "connect.rejected" -> when (payload["code"]?.string) {
                 "TOKEN_EXPIRED", "AUTH_INVALID", "UNAUTHORIZED", "AUTH_REQUIRED" -> finish(HostError(401))
+                "RELAY_NOT_ENTITLED" -> finish(RelayNotEntitledException())
                 else -> close()
             }
             else -> throw IOException("连接已结束")

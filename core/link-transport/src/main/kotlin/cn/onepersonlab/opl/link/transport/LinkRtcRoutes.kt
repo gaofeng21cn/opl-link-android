@@ -47,6 +47,8 @@ internal enum class LinkRouteAttempt(val preferences: List<String>) {
 
 internal class LinkRtcUnavailable : IOException("当前 WebRTC 路径不可用")
 
+internal class RelayNotEntitledException : IOException("直连或 P2P 未能建立，当前账号未开通云端中转（Relay/TURN），请联系管理员开通。")
+
 internal object LinkRtcRoutes {
     fun connect(context: Context, client: OkHttpClient, host: PairedHost,
                 endpoint: LinkRtcEndpoint = LinkRtcEndpoint.production): LinkRelay {
