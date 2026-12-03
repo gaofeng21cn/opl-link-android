@@ -12,7 +12,7 @@
 
 <h1 align="center">OPL Link Android</h1>
 
-<p align="center"><strong>OPL Link 通用 Android 伴侣 — 支持 Codex、Antigravity、OPL DSH、手机、折叠屏与平板</strong></p>
+<p align="center"><strong>OPL Link 通用 Android 伴侣 — 支持 Codex、Claude Code、Antigravity、手机、折叠屏与平板</strong></p>
 <p align="center">接续原电脑与 Harness 会话 · 按能力开放操作 · 移动端快速加载 · 端到端加密</p>
 
 <p align="center">
@@ -35,13 +35,13 @@
 >
 > **原生 Android 客户端（P2 按需对齐发版）**：签名 `app-base-release.apk`（`targetSdk 35`、未压缩 16 KiB 对齐）通过 [GitHub Releases](https://github.com/gaofeng21cn/opl-link-android/releases) 分发，适合需要原生 Keystore 凭据存储、系统 Share Sheet 分享与离线草稿的用户。实验性本机 PRoot 节点（`localHost`）已在 API 35 AVD 验证技术可行（`emulator_qualified`，`localHostRelease` 维持禁用），目前随规划调整**暂缓投入产品化**，待明确外部离线需求或 Android AVF 成熟后重启。iPhone / iPad 客户端请前往 [`opl-link`](https://github.com/gaofeng21cn/opl-link)。
 
-OPL Link Android 以一个统一的 Android OPL Link 产品入口承载手机、折叠屏和平板上的 Codex、Antigravity 与 OPL DSH 会话。基础形态连接运行独立 OPL Link Host 或 OPL App 内置 Host 的电脑，显式启用的本机节点会作为同一 OPL Link 设备列表中的另一台 Host 出现。手机始终把会话与操作路由回所属电脑和 Harness，由其保留历史、模型凭据、执行循环与权限。[通用宿主设计](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/docs/product/opl-link-universal-host.md)。
+OPL Link Android 以一个统一的 Android OPL Link 产品入口承载手机、折叠屏和平板上的 Codex、Claude Code 与 Antigravity 会话。基础形态连接运行独立 OPL Link Host 或 OPL App 内置 Host 的电脑，显式启用的本机节点会作为同一 OPL Link 设备列表中的另一台 Host 出现。手机始终把会话与操作路由回所属电脑和 Harness，由其保留历史、模型凭据、执行循环与权限。[通用宿主设计](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/docs/product/opl-link-universal-host.md)。
 
 <table>
   <tr>
     <td width="33%" valign="top">
       <strong>多 Harness 远程伴侣</strong><br/>
-      使用 OPL Gateway 账号发现或一次性二维码连接电脑；各 Host 按自身能力提供 Codex、Antigravity CLI、只读 Antigravity Desktop 与 OPL DSH。
+      使用 OPL Gateway 账号发现或一次性二维码连接电脑；各 Host 按自身能力提供 Codex、Claude Code、Antigravity CLI 与只读 Antigravity Desktop。
     </td>
     <td width="33%" valign="top">
       <strong>能力驱动的操作与文件交付</strong><br/>
@@ -60,7 +60,7 @@ OPL Link Android 以一个统一的 Android OPL Link 产品入口承载手机、
 
 ### 远程伴侣
 
-- **电脑与 Harness 聚合**：按电脑、项目与 Harness 浏览会话。独立 OPL Link Host 可提供 Codex、Antigravity CLI、只读 Antigravity Desktop 与 OPL DSH。OPL App 内置 Host 继续受支持。操作路由至所属电脑、Harness 与 canonical 会话。
+- **电脑与 Harness 聚合**：按电脑、项目与 Harness 浏览会话。独立 OPL Link Host 可提供 Codex、Claude Code、Antigravity CLI 与只读 Antigravity Desktop。OPL App 内置 Host 继续受支持。操作路由至所属电脑、Harness 与 canonical 会话。
 - **按宿主能力显示操作**：依据 `/api/link/bootstrap` 的 Harness 能力、在线状态与 `readOnly` 属性展示操作。Antigravity Desktop 作为只读监看入口；宿主允许时可显式接力到独立 Antigravity CLI 会话。
 - **移动端快速阅读**：优先读取最近轮次，分页读取旧内容，按 revision 刷新，仅在展开时读取完整过程项，读取缓存使用 Keystore 加密。
 - **手机、折叠屏与平板自适应**：采用一套原生的多形态自适应布局，分别覆盖手机单栏、折叠屏双栏与平板多栏浏览；支持浅深色主题、`1.0x–2.0x` 系统大字体、TalkBack 无障碍，且在横竖屏旋转、折叠开合与分屏拖拽时完整保持当前主机、对话、草稿与滚动位置。

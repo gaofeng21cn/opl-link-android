@@ -12,7 +12,7 @@
 
 <h1 align="center">OPL Link Android</h1>
 
-<p align="center"><strong>Universal OPL Link companion for Android — Codex, Antigravity, OPL DSH, phones, foldables, and tablets</strong></p>
+<p align="center"><strong>Universal OPL Link companion for Android — Codex, Claude Code, Antigravity, phones, foldables, and tablets</strong></p>
 <p align="center">Continue sessions on their owning computers · Capability-aware controls · Fast mobile loading · End-to-end encrypted</p>
 
 <p align="center">
@@ -35,13 +35,13 @@
 >
 > **Native Android Companion (`P2` on-demand releases)**: Signed `app-base-release.apk` builds (`targetSdk 35`, uncompressed 16 KiB aligned `.so`) are distributed via [GitHub Releases](https://github.com/gaofeng21cn/opl-link-android/releases) for users who want native Android Keystore storage, Share Sheet intents, and offline drafts. The experimental PRoot local runtime (`localHost`) is AVD-proven (`emulator_qualified`, `localHostRelease` disabled) and currently **deferred** pending external offline demand or Android AVF maturity. For iPhone/iPad, see [`opl-link`](https://github.com/gaofeng21cn/opl-link).
 
-OPL Link Android is the single Android OPL Link product entry for Codex, Antigravity, and OPL DSH sessions on phones, foldables, and tablets. Its base experience connects to a computer running either the standalone OPL Link Host or the Link Host integrated with OPL App. An explicitly enabled local node appears as another Host in the same OPL Link device list. The phone routes each conversation and action to its owning computer and Harness. The computer keeps the conversation history, model credentials, execution loop, and permissions. See the [universal Host design](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/docs/product/opl-link-universal-host.md).
+OPL Link Android is the single Android OPL Link product entry for Codex, Claude Code, and Antigravity sessions on phones, foldables, and tablets. Its base experience connects to a computer running either the standalone OPL Link Host or the Link Host integrated with OPL App. An explicitly enabled local node appears as another Host in the same OPL Link device list. The phone routes each conversation and action to its owning computer and Harness. The computer keeps the conversation history, model credentials, execution loop, and permissions. See the [universal Host design](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/docs/product/opl-link-universal-host.md).
 
 <table>
   <tr>
     <td width="33%" valign="top">
       <strong>Multi-Harness Remote Companion</strong><br/>
-      Connect to online computers through OPL Gateway account discovery or a one-time QR code. Browse Codex, Antigravity CLI, read-only Antigravity Desktop, and OPL DSH when each Host offers them.
+      Connect to online computers through OPL Gateway account discovery or a one-time QR code. Browse Codex, Claude Code, Antigravity CLI, and read-only Antigravity Desktop when each Host offers them.
     </td>
     <td width="33%" valign="top">
       <strong>Approvals, Files &amp; Multi-Form UI</strong><br/>
@@ -60,7 +60,7 @@ OPL Link Android is the single Android OPL Link product entry for Codex, Antigra
 
 ### Remote Companion
 
-- **All Computers, Harnesses, or One Host**: Browse projects and sessions grouped by computer and Harness. A standalone OPL Link Host can expose Codex, Antigravity CLI, read-only Antigravity Desktop, and OPL DSH. OPL App's integrated Host remains supported. Follow-ups route to the owning computer, Harness, and canonical thread.
+- **All Computers, Harnesses, or One Host**: Browse projects and sessions grouped by computer and Harness. A standalone OPL Link Host can expose Codex, Claude Code, Antigravity CLI, and read-only Antigravity Desktop. OPL App's integrated Host remains supported. Follow-ups route to the owning computer, Harness, and canonical thread.
 - **Controls Follow Host Capabilities**: Use each `/api/link/bootstrap` Harness descriptor, online state, and `readOnly` status to determine which actions are available. Antigravity Desktop is read-only. When the Host allows it, an explicit handoff starts a separate Antigravity CLI session.
 - **Fast Mobile Reading**: Load recent turns first, paginate older turns, use revision checks for refresh, request truncated process details only when opened, and encrypt the read-through cache.
 - **Adaptive Across Phone, Foldable & Tablet**: Built with native single-column phone layouts, two-pane foldable navigation, and multi-pane tablet views, supporting Light/Dark modes, `1.0x–2.0x` system font scaling, TalkBack accessibility, and full continuity across rotations, foldable postures, and split-screen resizing.
