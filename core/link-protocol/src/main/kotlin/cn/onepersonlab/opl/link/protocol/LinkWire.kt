@@ -6,6 +6,7 @@ enum class LinkInvokeMethod(val mutates: Boolean = false) {
     listThreads,
     readThread,
     readThreadItem,
+    releaseThread,
     startTurn(true),
     steerTurn(true),
     interruptTurn(true),

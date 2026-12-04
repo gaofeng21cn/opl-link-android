@@ -56,6 +56,8 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         private set
     var canConfirm by mutableStateOf(false)
         private set
+    var threadLockedConflict by mutableStateOf(false)
+        private set
     var showArchived by mutableStateOf(false)
         private set
     var transportEvidence by mutableStateOf<RemoteTransportEvidence?>(null)
@@ -89,6 +91,29 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         }
 
     val writable: Boolean get() = canWrite && detail?.readOnly != true
+
+    val canForkLockedThread: Boolean
+        get() = canWrite && target?.thread != null && detail?.readOnly != true &&
+            selectedHarness?.id == "codex" && "forkThread" in selectedHarness?.capabilities.orEmpty()
+
+    private fun releaseIdleThread(previous: Target?) {
+        val threadId = previous?.thread ?: return
+        if (previous.harness != "codex") return
+        val active = connections[previous.host] ?: return
+        val codex = active.capabilities.harnesses.singleOrNull { it.id == "codex" } ?: return
+        if (!codex.supports(LinkInvokeMethod.releaseThread)) return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                active.invoke(
+                    LinkInvokeMethod.releaseThread,
+                    obj(
+                        "harnessId" to "codex".takeUnless { active.capabilities.legacyStudio }?.let(::str),
+                        "threadId" to str(threadId),
+                    ),
+                )
+            }
+        }
+    }
 
     val canArchiveActiveThread: Boolean
         get() {
@@ -172,6 +197,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
             if (connection == null) connect(host)
             return
         }
+        releaseIdleThread(target)
         saveDraft()
         generation++
         connectJob?.cancel()
@@ -190,6 +216,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         draft = ""
         unknown = isUncertain(host.key)
         canConfirm = false
+        threadLockedConflict = false
         status = null
         connect(host)
     }
@@ -197,6 +224,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
     fun selectHarness(harness: Harness) {
         val host = selectedHost ?: return
         if (selectedHarness?.id == harness.id && target?.thread == null) return
+        releaseIdleThread(target)
         saveDraft()
         generation++
         selectedHarness = harness
@@ -205,6 +233,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         draft = ""
         pending = emptyList()
         canConfirm = false
+        threadLockedConflict = false
         listThreads()
         loadDraft()
     }
@@ -219,6 +248,9 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
 
     fun openThread(thread: CanonicalThread) {
         val host = selectedHost ?: return
+        if (target?.thread != null && target?.thread != thread.canonicalThreadId) {
+            releaseIdleThread(target)
+        }
         saveDraft()
         generation++
         selectedHarness = harnesses.singleOrNull { it.id == thread.harnessId }
@@ -226,6 +258,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         detail = null
         unknown = isUncertain(host.key)
         canConfirm = false
+        threadLockedConflict = false
         draft = ""
         scrollKey++
         loadCachedThread(host.key, thread.harnessId, thread.canonicalThreadId, generation)
@@ -236,6 +269,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
 
     fun back() {
         if (target?.thread != null) {
+            releaseIdleThread(target)
             saveDraft()
             generation++
             target = selectedHarness?.let { Target(selectedHost?.key.orEmpty(), it.id, null) }
@@ -243,6 +277,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
             draft = ""
             pending = emptyList()
             canConfirm = false
+            threadLockedConflict = false
             scrollKey++
             loadDraft()
         } else if (selectedHarness != null) {
@@ -253,6 +288,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
             detail = null
             draft = ""
             pending = emptyList()
+            threadLockedConflict = false
         } else if (selectedHost != null) {
             resetSelection()
         }
@@ -360,7 +396,12 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         }
     }
 
-    internal fun send(attachments: List<PhoneAttachment>, choice: ComposerChoice, onSent: () -> Unit = {}) {
+    internal fun send(
+        attachments: List<PhoneAttachment>,
+        choice: ComposerChoice,
+        forkLockedThread: Boolean = false,
+        onSent: () -> Unit = {},
+    ) {
         val active = target ?: return
         val harness = selectedHarness ?: return
         val hostConnection = connection ?: return
@@ -368,7 +409,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         if (!canWrite || message.isEmpty() && attachments.isEmpty()) return
         val run = generation
         val snapshot = detail
-        val turn = activeTurn(snapshot)
+        val turn = if (forkLockedThread) null else activeTurn(snapshot)
         val method = if (turn != null && active.thread != null && harness.supports(LinkInvokeMethod.steerTurn, snapshot)) {
             LinkInvokeMethod.steerTurn
         } else LinkInvokeMethod.startTurn
@@ -376,6 +417,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
             status = "这个 Harness 暂不支持发送或插话。"
             return
         }
+        threadLockedConflict = false
         mutate(
             method, active, run,
             prepare = {
@@ -386,16 +428,27 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
                     attachments,
                 )
             },
-            onSuccess = {
-            if (run == generation) {
-                draft = ""
-                saveDraft()
-                onSent()
-            }
-        }) { requestId, uploaded ->
+            onSuccessWithResult = { result ->
+                if (run == generation) {
+                    draft = ""
+                    saveDraft()
+                    val createdThreadId = result["threadId"]?.string
+                    if ((active.thread == null || forkLockedThread) && !createdThreadId.isNullOrBlank() && createdThreadId != active.thread) {
+                        target = Target(active.host, harness.id, createdThreadId)
+                        detail = null
+                        scrollKey++
+                    }
+                    onSent()
+                }
+            },
+        ) { requestId, uploaded ->
             val fields = linkedMapOf<String, JsonValue>()
             if (!hostConnection.capabilities.legacyStudio) fields["harnessId"] = str(harness.id)
-            active.thread?.let { fields["threadId"] = str(it) }
+            if (forkLockedThread && active.thread != null) {
+                fields["forkFromThreadId"] = str(active.thread)
+            } else {
+                active.thread?.let { fields["threadId"] = str(it) }
+            }
             if (message.isNotEmpty()) fields["prompt"] = str(message)
             uploaded?.let { fields["attachments"] = it }
             choice.model?.let { fields["model"] = str(it) }
@@ -772,6 +825,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         run: Long,
         prepare: () -> JsonValue? = { null },
         onSuccess: () -> Unit = {},
+        onSuccessWithResult: ((JsonValue) -> Unit)? = null,
         operation: (String, JsonValue?) -> JsonValue,
     ): Job? {
         if (busy || unknown) return null
@@ -784,31 +838,53 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         status = null
         return viewModelScope.launch {
             var recorded = false
+            var preparedValue: JsonValue? = null
             try {
-                withContext(Dispatchers.IO) {
+                val result = withContext(Dispatchers.IO) {
                     val prepared = prepare()
+                    preparedValue = prepared
                     repo.putUiState(uncertainKey(owner.host), obj(
                         "method" to str(ticket.method), "requestId" to str(ticket.requestId), "createdAt" to num(ticket.at),
                     ))
                     uncertain[owner.host] = ticket
                     recorded = true
-                    operation(requestId, prepared)
+                    val out = operation(requestId, prepared)
                     repo.removeUiState(uncertainKey(owner.host))
                     uncertain.remove(owner.host)
+                    out
                 }
                 if (run == generation) {
                     unknown = false
                     canConfirm = false
+                    threadLockedConflict = false
                     if (status == null) status = "电脑已确认操作。"
                     onSuccess()
+                    onSuccessWithResult?.invoke(result)
                     listThreads()
                     refreshThread()
                 }
             } catch (cancelled: CancellationException) {
                 if (recorded) markUncertain(host, ticket)
                 throw cancelled
-            } catch (_: Exception) {
-                if (recorded) {
+            } catch (error: Exception) {
+                val definiteClientRejection = error is HostError && error.status in 400..499 && error.code != "link_outcome_unknown"
+                if (definiteClientRejection) {
+                    withContext(Dispatchers.IO) {
+                        repo.removeUiState(uncertainKey(owner.host))
+                        uncertain.remove(owner.host)
+                        active.removeUploads(preparedValue)
+                    }
+                    val locked = (error as HostError).code == "link_thread_locked" ||
+                        error.serverMessage?.contains("already has an active writer", ignoreCase = true) == true
+                    if (run == generation) {
+                        if (locked && owner.thread != null) {
+                            threadLockedConflict = true
+                            status = null
+                        } else {
+                            status = error.message ?: "电脑拒绝了此操作。"
+                        }
+                    }
+                } else if (recorded) {
                     markUncertain(host, ticket)
                     if (run == generation) status = "操作结果尚未确认。刷新并核对电脑状态后再清除此提示。"
                 } else if (run == generation) {
@@ -890,6 +966,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
     fun scrollIdentity() = scrollKey
 
     private fun resetSelection() {
+        releaseIdleThread(target)
         generation++
         connectJob?.cancel()
         evidenceTicker?.cancel()
@@ -905,6 +982,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         draft = ""
         unknown = false
         canConfirm = false
+        threadLockedConflict = false
         showArchived = false
         transportEvidence = null
         loading = false

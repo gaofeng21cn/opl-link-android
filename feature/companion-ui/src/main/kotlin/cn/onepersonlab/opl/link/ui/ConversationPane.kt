@@ -102,6 +102,7 @@ internal fun ConversationPane(
                 },
                 enabled = !model.busy && !model.unknown,
                 onSend = { choice -> model.send(attachments.toList(), choice) { attachments.clear() } },
+                onForkAndSend = { choice -> model.send(attachments.toList(), choice, forkLockedThread = true) { attachments.clear() } },
             )
         } else if (thread?.readOnly == true) {
             Surface(
@@ -258,12 +259,39 @@ private fun Composer(
     onAttachmentsChange: (List<PhoneAttachment>) -> Unit,
     enabled: Boolean,
     onSend: (ComposerChoice) -> Unit,
+    onForkAndSend: (ComposerChoice) -> Unit,
 ) {
     var choice by remember(model.target?.host, model.target?.harness) { mutableStateOf(ComposerChoice()) }
+    val canSubmit = enabled && !model.busy && !model.unknown && (model.draft.isNotBlank() || attachments.isNotEmpty())
     Column(
         Modifier.fillMaxWidth().widthIn(max = 900.dp).padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        if (model.threadLockedConflict) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                shape = MaterialTheme.shapes.medium,
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("该对话正在电脑或其他客户端打开", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "草稿与附件已安全保留。关闭另一端窗口后可重试发送，或分叉出新分支继续对话。",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { onSend(choice) }, enabled = canSubmit) {
+                            Text("重试发送")
+                        }
+                        if (model.canForkLockedThread) {
+                            Button(onClick = { onForkAndSend(choice) }, enabled = canSubmit) {
+                                Text("分叉新分支并发送")
+                            }
+                        }
+                    }
+                }
+            }
+        }
         if (connection != null) ModelPicker(connection, harness, connection.capabilities.legacyStudio, choice) { choice = it }
         PhoneAttachmentPicker(attachments, onAttachmentsChange, enabled = enabled)
         val active = model.detail?.snapshot?.get("status")?.get("type")?.string == "active"
