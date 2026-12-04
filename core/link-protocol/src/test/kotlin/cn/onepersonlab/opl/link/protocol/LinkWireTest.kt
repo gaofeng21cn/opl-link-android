@@ -90,7 +90,7 @@ class LinkWireTest {
     @Test
     fun invokeDecodingUsesOnlyContractMethodsAndTurnAcceptsOnlyUploadReferences() {
         val allowed = listOf(
-            "listThreads", "readThread", "readThreadItem", "startTurn", "steerTurn", "interruptTurn", "listPendingServerRequests",
+            "listThreads", "readThread", "readThreadItem", "releaseThread", "startTurn", "steerTurn", "interruptTurn", "listPendingServerRequests",
             "respondToServerRequest", "readCodexModels", "listThreadWorkspace", "readThreadWorkspaceFile",
             "readThreadWorkspaceGit", "renameThread", "setArchived",
         )

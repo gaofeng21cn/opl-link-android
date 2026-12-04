@@ -59,6 +59,14 @@ fun HostConnection.uploadAttachments(
     }
 }
 
+fun HostConnection.removeUploads(references: JsonValue?) {
+    val items = (references as? JsonValue.Array)?.values ?: return
+    for (item in items) {
+        val id = item["uploadId"]?.string ?: continue
+        runCatching { exchange("uploads/$id", "DELETE", maximum = 64 * 1024) }
+    }
+}
+
 private const val EXPORTED_FILE_RETENTION_MILLIS = 24 * 60 * 60 * 1000L
 
 data class LinkWorkspaceEntry(val name: String, val path: String, val directory: Boolean)

@@ -9,7 +9,11 @@ import java.util.UUID
 import java.util.zip.GZIPInputStream
 
 class LinkResponse(val status: Int, val headers: Map<String, String>, val body: ByteArray)
-class HostError(val status: Int) : IOException("电脑返回 HTTP $status")
+class HostError(
+    val status: Int,
+    val code: String? = null,
+    val serverMessage: String? = null,
+) : IOException(serverMessage?.takeIf { it.isNotBlank() } ?: "电脑返回 HTTP $status")
 
 /** The connection is bound to exactly one transport epoch. Handles never migrate. */
 class HostConnection private constructor(
@@ -80,7 +84,11 @@ class HostConnection private constructor(
         if (value != null) headers["content-type"] = "application/json"
         if (acceptsGzip) headers["accept-encoding"] = "gzip"
         val response = exchange(route, if (value != null) "POST" else "GET", value?.let(RemoteWire::encode), headers, maximum)
-        if (response.status !in 200..299) throw HostError(response.status)
+        if (response.status !in 200..299) {
+            val parsed = runCatching { RemoteWire.decode(response.body, maximum) }.getOrNull()
+            val err = parsed?.get("error")
+            throw HostError(response.status, err?.get("code")?.string, err?.get("message")?.string)
+        }
         return RemoteWire.decode(response.body, maximum)
     }
 
