@@ -1,8 +1,8 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/opl-link-logo-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="assets/branding/opl-link-logo.png" />
-    <img src="assets/branding/opl-link-logo.png" alt="OPL Link Android logo" width="120" />
+    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/opl-link-logo-dark.webp" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/branding/opl-link-logo.webp" />
+    <img src="assets/branding/opl-link-logo.webp" alt="OPL Link Android logo" width="120" decoding="async" />
   </picture>
 </p>
 
@@ -39,9 +39,9 @@ OPL Link Android is the single Android OPL Link product entry for Codex, Claude 
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/opl-link-android-overview-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="assets/branding/opl-link-android-overview.png" />
-    <img src="assets/branding/opl-link-android-overview.png" alt="OPL Link Android architecture overview" width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/opl-link-android-overview-dark.webp" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/branding/opl-link-android-overview.webp" />
+    <img src="assets/branding/opl-link-android-overview.webp" alt="OPL Link Android architecture overview" width="100%" decoding="async" loading="lazy" />
   </picture>
 </p>
 
