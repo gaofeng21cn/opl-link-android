@@ -37,6 +37,14 @@
 
 OPL Link Android is the single Android OPL Link product entry for Codex, Claude Code, and Antigravity sessions on phones, foldables, and tablets. Its base experience connects to a computer running either the standalone OPL Link Host or the Link Host integrated with OPL App. An explicitly enabled local node appears as another Host in the same OPL Link device list. The phone routes each conversation and action to its owning computer and Harness. The computer keeps the conversation history, model credentials, execution loop, and permissions. See the [universal Host design](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/docs/product/opl-link-universal-host.md).
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/opl-link-android-overview-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/branding/opl-link-android-overview.png" />
+    <img src="assets/branding/opl-link-android-overview.png" alt="OPL Link Android architecture overview" width="100%" />
+  </picture>
+</p>
+
 <table>
   <tr>
     <td width="33%" valign="top">

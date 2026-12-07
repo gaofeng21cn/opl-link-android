@@ -37,6 +37,14 @@
 
 OPL Link Android 以一个统一的 Android OPL Link 产品入口承载手机、折叠屏和平板上的 Codex、Claude Code 与 Antigravity 会话。基础形态连接运行独立 OPL Link Host 或 OPL App 内置 Host 的电脑，显式启用的本机节点会作为同一 OPL Link 设备列表中的另一台 Host 出现。手机始终把会话与操作路由回所属电脑和 Harness，由其保留历史、模型凭据、执行循环与权限。[通用宿主设计](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/docs/product/opl-link-universal-host.md)。
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/opl-link-android-overview-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/branding/opl-link-android-overview.png" />
+    <img src="assets/branding/opl-link-android-overview.png" alt="OPL Link Android 远程伴侣总览" width="100%" />
+  </picture>
+</p>
+
 <table>
   <tr>
     <td width="33%" valign="top">
