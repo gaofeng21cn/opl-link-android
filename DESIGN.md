@@ -17,7 +17,7 @@ OPL Link 的 iOS、Web 与 Android 客户端共用相同的移动体验方向：
 | 待处理琥珀 (`PendingAmber`) | `#946013` | `#E7B768` | 配合文字与图标提示待审批/等待用户回答 |
 
 - **禁绿原则**：设备名称、在线标记、连接状态与运行中状态**严禁使用绿色强调**。连接路径与运行进度使用中性符号（Material Symbols 规范的 link / wifi / 进度指示）+ 明确文字状态表达；用户内容图片与代码语法高亮不受界面限色影响。
-- **自适应应用图标**：源图标为 [`assets/branding/opl-link-logo.png`](assets/branding/opl-link-logo.png)（两个相接的几何圆环原创设计）。Android 工程落地时按 Adaptive Icon 规范拆分为前景矢量/位图、单色图标（`monochrome` 适配 Android 13+ 主题图标）与纯色中性背景，严禁包含 DSH Go 商标、拟人角色或任何第三方受限素材。
+- **自适应应用图标**：源图标与官方 iOS 版对齐，直接复用 `opl-link` 官方 Liquid Glass 应用图标原稿（通过 [`scripts/android/sync-launcher-icon.sh`](scripts/android/sync-launcher-icon.sh) 生成满幅无接缝 Adaptive Icon 前景/渐变背景与传统 `mipmap` 资源，并保留 `monochrome` 适配 Android 13+ 主题图标），严禁包含 DSH Go 商标、拟人角色或任何第三方受限素材。
 
 ## WindowSizeClass 三态自适应导航
 

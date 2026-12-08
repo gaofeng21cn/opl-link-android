@@ -37,6 +37,7 @@ for (const file of files) {
 
 const requiredFiles = [
   'AGENTS.md',
+  'LICENSE',
   'README.md',
   'PRODUCT.md',
   'DESIGN.md',

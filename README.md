@@ -12,30 +12,27 @@
 
 <h1 align="center">OPL Link Android</h1>
 
-<p align="center"><strong>Universal OPL Link companion for Android — Codex, Claude Code, Antigravity, phones, foldables, and tablets</strong></p>
-<p align="center">Continue sessions on their owning computers · Capability-aware controls · Fast mobile loading · End-to-end encrypted</p>
+<p align="center"><strong>Universal Android companion &amp; optional on-device OPL Studio node for Codex, Claude Code, and Antigravity</strong></p>
+<p align="center">Continue live desktop &amp; CLI sessions · Adaptive Phone / Foldable / Tablet UI · Optional ARM64 Local Host · End-to-end encrypted</p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/status-Remote%20Companion%20Implementation-946013.svg" alt="Remote Companion Implementation" />
+  <a href="https://github.com/gaofeng21cn/opl-link-android/releases"><img src="https://img.shields.io/github/v/release/gaofeng21cn/opl-link-android?include_prereleases&amp;label=Latest%20release" alt="Latest release" /></a>
   <img src="https://img.shields.io/badge/Android-10%2B%20(API%2029%2B)-4c65ad.svg" alt="Android 10+ (API 29+)" />
   <img src="https://img.shields.io/badge/form%20factors-Phone%20%C2%B7%20Foldable%20%C2%B7%20Tablet-black.svg" alt="Phone, Foldable, and Tablet" />
-  <a href="https://github.com/gaofeng21cn/one-person-lab-app"><img src="https://img.shields.io/badge/hosts-Link%20Host%20%2B%20OPL%20App-0969da.svg" alt="OPL Link Host and OPL App integrated Host" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="Apache-2.0 License" /></a>
+  <a href="https://github.com/gaofeng21cn/one-person-lab-app"><img src="https://img.shields.io/badge/ecosystem-One%20Person%20Lab-0969da.svg" alt="One Person Lab Ecosystem" /></a>
 </p>
 
 <p align="center">
+  <a href="#choose-your-android-experience">Install</a> ·
   <a href="#features">Features</a> ·
-  <a href="#how-it-works">How It Works</a> ·
+  <a href="#supported-harnesses">Supported Harnesses</a> ·
+  <a href="#architecture">Architecture</a> ·
   <a href="#privacy--security">Privacy &amp; Security</a> ·
-  <a href="#availability--roadmap">Availability &amp; Roadmap</a> ·
-  <a href="#for-developers--contributors">For Developers &amp; Contributors</a>
+  <a href="#for-developers--contributors">For Developers</a>
 </p>
 
-> [!NOTE]
-> **Quickest way on Android (Recommended)**: Open **[`https://remote.medopl.com`](https://remote.medopl.com)** (P0 Cloud Web) in Chrome or your mobile browser and choose **"Add to Home Screen"** (PWA standalone mode) to get instant access to the latest Remote Cockpit, WebRTC direct/TURN/WSS Relay, and multi-Harness sessions with zero APK maintenance lag.
->
-> **Native Android Companion (`P2` on-demand releases)**: Signed `app-base-release.apk` builds (`targetSdk 35`, uncompressed 16 KiB aligned `.so`) are distributed via [GitHub Releases](https://github.com/gaofeng21cn/opl-link-android/releases) for users who want native Android Keystore storage, Share Sheet intents, and offline drafts. The experimental PRoot local runtime (`localHost`) is AVD-proven (`emulator_qualified`, `localHostRelease` disabled) and currently **deferred** pending external offline demand or Android AVF maturity. For iPhone/iPad, see [`opl-link`](https://github.com/gaofeng21cn/opl-link).
-
-OPL Link Android is the single Android OPL Link product entry for Codex, Claude Code, and Antigravity sessions on phones, foldables, and tablets. Its base experience connects to a computer running either the standalone OPL Link Host or the Link Host integrated with OPL App. An explicitly enabled local node appears as another Host in the same OPL Link device list. The phone routes each conversation and action to its owning computer and Harness. The computer keeps the conversation history, model credentials, execution loop, and permissions. See the [universal Host design](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/docs/product/opl-link-universal-host.md).
+OPL Link Android brings your **[One Person Lab](https://github.com/gaofeng21cn/one-person-lab-app)** workflows to Android phones, foldables, and tablets. Use it as a fast, zero-lag **Remote Companion** (`base`) connected to your Macs, Windows PCs, and Linux hosts running **[OPL Fleet Bridge](https://github.com/gaofeng21cn/opl-fleet-bridge)** or **[One Person Lab App](https://github.com/gaofeng21cn/one-person-lab-app)** — or choose the **Local Host Edition** (`localHost`) to run an isolated, cryptographically verified ARM64 **OPL App Core** (`opl-studio` + `Codex` + `Antigravity CLI`) directly on your Android tablet and expose it remotely over **`link.medopl.com`**.
 
 <p align="center">
   <picture>
@@ -48,134 +45,179 @@ OPL Link Android is the single Android OPL Link product entry for Codex, Claude 
 <table>
   <tr>
     <td width="33%" valign="top">
-      <strong>Multi-Harness Remote Companion</strong><br/>
-      Connect to online computers through OPL Gateway account discovery or a one-time QR code. Browse Codex, Claude Code, Antigravity CLI, and read-only Antigravity Desktop when each Host offers them.
+      <strong>Multi-Computer, Multi-Harness</strong><br/>
+      Browse and control Codex, Claude Code, Antigravity CLI, and read-only Antigravity Desktop sessions across all your computers, or switch directly to an on-device tablet node.
     </td>
     <td width="33%" valign="top">
-      <strong>Approvals, Files &amp; Multi-Form UI</strong><br/>
-      Continue the selected Harness's session, review available approvals, attach up to 5 files (10 MiB each), and share workspace outputs across adaptive layouts.
+      <strong>Built for Speed &amp; Mobile Networks</strong><br/>
+      R8 full-mode optimization, ART <code>speed-profile</code> readiness, tail-window turn pagination, <code>gzip</code> over Noise loopback, on-demand <code>readThreadItem</code>, and encrypted disk caching.
     </td>
     <td width="33%" valign="top">
-      <strong>Optional Android Runtime (separately qualified)</strong><br/>
-      A local Codex node and tablet Studio workbench require their own upstream contract and packaged-runtime AVD acceptance. They do not determine remote companion availability.
+      <strong>Standalone OTA &amp; E2EE</strong><br/>
+      Self-updating signed APKs (SHA-256 + release-cert pinned) and Ed25519 SSHSIG-verified ARM64 runtime bundles with atomic rollback — no USB cable needed after first install.
     </td>
   </tr>
 </table>
 
 ---
 
-## Features
+## Choose Your Android Experience
 
-### Remote Companion
+| Option | Distribution | Best For | Key Capabilities |
+| --- | --- | --- | --- |
+| **Cloud Web PWA** | **[`https://remote.medopl.com`](https://remote.medopl.com)** (Add to Home Screen) | Instant zero-install access synced with mainline | Remote Cockpit, WebRTC P2P/TURN/WSS Relay, `Noise_IK` encryption in browser, multi-Harness directory |
+| **Native Companion (`base`)** | [`app-base-release.apk`](https://github.com/gaofeng21cn/opl-link-android/releases) | Phones &amp; tablets connecting to desktop/Linux hosts | Lightweight APK (`targetSdk 35`, 16 KiB aligned, zero PRoot), Android Keystore isolation, Share Sheet attachments, encrypted offline drafts, built-in OTA updates |
+| **Local Host Edition (`localHost`)** | [`app-localHost-release.apk`](https://github.com/gaofeng21cn/opl-link-android/releases) | Android tablets / power users wanting local + remote self-hosting | Everything in `base` **plus** an isolated Linux ARM64 OPL Studio runtime (`Node.js` + `Codex` + `Antigravity CLI`), embedded Tablet Studio Workbench WebView, remote access over `link.medopl.com`, and signed runtime OTA + atomic rollback |
 
-- **All Computers, Harnesses, or One Host**: Browse projects and sessions grouped by computer and Harness. A standalone OPL Link Host can expose Codex, Claude Code, Antigravity CLI, and read-only Antigravity Desktop. OPL App's integrated Host remains supported. Follow-ups route to the owning computer, Harness, and canonical thread.
-- **Controls Follow Host Capabilities**: Use each `/api/link/bootstrap` Harness descriptor, online state, and `readOnly` status to determine which actions are available. Antigravity Desktop is read-only. When the Host allows it, an explicit handoff starts a separate Antigravity CLI session.
-- **Fast Mobile Reading**: Load recent turns first, paginate older turns, use revision checks for refresh, request truncated process details only when opened, and encrypt the read-through cache.
-- **Adaptive Across Phone, Foldable & Tablet**: Built with native single-column phone layouts, two-pane foldable navigation, and multi-pane tablet views, supporting Light/Dark modes, `1.0x–2.0x` system font scaling, TalkBack accessibility, and full continuity across rotations, foldable postures, and split-screen resizing.
-- **Conversation-First Reading & Controls**: Assistant responses render natively with GitHub Flavored Markdown (tables, headings, copyable code blocks), while commands, tool calls, and reasoning remain collapsed by default. Send mid-run steering instructions, interrupt active turns, or attach up to 5 images/files (`<= 10 MiB` each).
-- **Safe Approvals & Structured Questions**: File-change and command approvals appear in a dedicated bottom sheet showing the reason, scope, and exact readable file diff before allowing one-time approval; unsupported high-privilege actions can be rejected on mobile and handled back on desktop.
-- **Workspace File Delivery**: Browse thread workspace deliverables, download outputs in verified chunks (up to 256 MiB via `If-Match`), read Markdown natively, or open and share files through Android's system viewer and Share Sheet.
-
-### Optional Android Node & Tablet Workbench
-
-- **Separate qualification path**: Android local Codex execution and the tablet Studio WebUI remain optional goals. They require an upstream Android-node contract and successful validation of the packaged runtime on ARM64 AVD before release. A `localHost` build variant alone does not establish that the runtime works.
-- **Private workspace boundary**: A qualified local node stores its workspace in app-private POSIX storage and exposes files through `DocumentsProvider` and SAF. Its `hostDeviceId`, `CODEX_HOME`, history, and permissions remain separate from remote computers.
-- **Right-Sized Scope**: Designed for mobile Q&A, code and document edits, lightweight CLI/Git/Skill tasks, and offline drafting — explicitly excluding heavy desktop pipelines such as video rendering, Playwright browser automation, or desktop CUA.
-
-### Phase 3 — Optional Phone Extensions (Planned On Demand)
-
-- **Off by Default, Single-Turn Only**: Optional context from Calendar, Reminders, Location, Photo Picker, Share Sheet input, and notification/accessibility context stays disabled by default, attaches only to the individual message you choose, and clears immediately after sending without registering global tools into normal desktop sessions.
+> For iPhone, iPad, and the Relay service, see [`gaofeng21cn/opl-link`](https://github.com/gaofeng21cn/opl-link).
 
 ---
 
-## How It Works
+## Architecture
 
-The planned companion experience connects in three steps:
+OPL Link Android operates seamlessly as a **remote companion to your computers**, a **standalone on-device node**, or **both at once** (allowing another phone or Cloud browser at [`remote.medopl.com`](https://remote.medopl.com) to control your tablet's local OPL App Core over `link.medopl.com`):
 
-1. **Start a supported Host**: Run the standalone OPL Link Host or enable Link access in OPL App. A Host exposes the Harnesses it supports.
-2. **Connect Android**: Sign in with the same OPL Gateway account to discover registered computers, or scan the Host's 120-second QR code and verify its public-key fingerprint. Account discovery exchanges a limited Relay grant through the single fixed OPL Cloud service-grant endpoint.
-3. **Choose the owner**: Select a computer and Harness, then open an existing session or start a new one when that Harness is online and writable.
+```mermaid
+flowchart LR
+    U["Android Companion UI<br/>(Phone · Foldable · Tablet)"]
+    GW["OPL Gateway<br/>(Account Discovery · Service Grant)"]
+    RELAY["OPL Link Routing<br/>(WebRTC P2P / TURN / WSS Relay)<br/>Noise_IK_25519_ChaChaPoly_SHA256"]
+    HOST["Remote Computers<br/>(OPL Fleet Bridge · OPL App)"]
+    LOCAL["On-Device Local Host Edition<br/>(PRoot ARM64 · OPL App Core · WebView)<br/>Codex · Antigravity CLI (agy)"]
+    OTA["GitHub Releases OTA<br/>(SHA-256 + Cert-Pinned APK<br/>&amp; Ed25519 SSHSIG Runtime)"]
 
-> **Encrypted routing**: Connections use the available LAN/P2P, TURN, or WSS Relay route. Every path change creates a new connection and Noise session. Relay servers forward ciphertext.
+    U -->|"Scoped grant exchange"| GW
+    U <-->|"End-to-end encrypted tunnel"| RELAY
+    RELAY <-->|"DTLS / WSS ciphertext"| HOST
+    LOCAL <-->|"Publish Tablet Host via link.medopl.com"| RELAY
+    U <-->|"Direct 127.0.0.1 loopback"| LOCAL
+    OTA -.->|"Self-update APK &amp; Linux runtime"| U
+```
+
+---
+
+## Features
+
+### Adaptive Companion Across Phone, Foldable & Tablet
+
+- **All Computers, Harnesses, or One Host**: Browse conversations across Mac, Windows, Linux, and your Android Local Node, filter by **All**, **Codex**, **Claude Code**, or **Antigravity**, and start new threads routed to the exact owning Harness.
+- **Three-State Adaptive Layouts**: Single-column phone navigation (`Compact < 600dp`), two-pane foldable navigation (`Medium 600–840dp`), and permanent three-pane cockpit (`Expanded >= 840dp`) with zero state loss across rotation, folding postures, split-screen resizing, Light/Dark themes, and `1.0x–2.0x` font scaling.
+- **Fast Mobile Loading**: Opens latest turn windows immediately (`tailTurns`), paginates older turns cleanly (`beforeTurnId`), uses `gzip` JSON compression over Noise loopback, fetches oversized logs on demand (`readThreadItem`), and accelerates repeat opens via an encrypted read-through disk cache.
+- **Conversation-First Controls**: Native GFM Markdown (tables, headings, copyable horizontal code blocks), collapsed reasoning/tool trace rows, mid-run steering (`steer`), active-turn interrupt (`interrupt`), and up to 5 file/image attachments (`<= 10 MiB` each).
+- **Safe Approvals & Deliverables**: File-change and command approvals open in a dedicated bottom sheet displaying the exact reason, scope, and complete readable diff (`<= 64 KiB`); verified workspace file downloads (up to 256 MiB via `If-Match`) open natively or via Android Share Sheet.
+
+### Optional On-Device OPL App Core (`localHost`)
+
+- **Signed Linux ARM64 Runtime**: Installs verified `opl-studio-android` runtime tarballs (`Ed25519` SSHSIG manifest verification paired with single-pass streaming SHA-256 extraction) into app-private POSIX storage (`context.filesDir`).
+- **Dual-Backend Execution (`Codex` + `Antigravity CLI`)**: Runs official `codex app-server` alongside native `agy` (`OPL_AGY_BIN=/opt/agy/bin/agy`) backed by one OPL Gateway account sign-in (`POST /api/opl-runtime/gateway-account-login`).
+- **Remotely Reachable Tablet Node**: Automatically bridges live Android DNS (`/etc/resolv.conf`), auto-probes PRoot `seccomp` acceleration, persists `NODE_COMPILE_CACHE` across boots, pairs with `link.medopl.com`, and accepts remote sessions over the same `Noise_IK` protocol.
+- **Private Storage Bridge (`DocumentsProvider` & SAF)**: Exposes local node workspaces safely to the Android Files app without executing builds or Git on `/sdcard` FUSE.
+
+### Standalone Over-the-Air (OTA) Updates
+
+- **In-App APK Updater (`base` & `localHost`)**: Checks GitHub Releases over an HTTPS-only host allowlist, verifies exact byte length, `SHA-256` digest, and pinned maintainer signing certificate (`PINNED_RELEASE_CERT_SHA256`), then hands off cleanly to Android's package installer.
+- **Online Runtime Updater (`localHost`)**: Checks, downloads, verifies via Ed25519 SSHSIG, extracts in a single pass, and maintains a `previous` slot for atomic rollback on failure.
+
+---
+
+## Supported Harnesses
+
+Each computer Host (and the optional Android `localHost` node) exposes only the capabilities each underlying Harness supports:
+
+| Harness | Mode | Local Backing | Mobile Capabilities |
+| --- | --- | --- | --- |
+| **Codex / OPL App** | Read / Write | `codex app-server daemon` (`proxy --sock` / `--stdio`) | List, read, start, steer, stop, approvals, questions, model switcher, workspace files, rename, archive |
+| **Claude Code (`claude`)** | Read / Write | `~/.claude/projects` + `claude -p --output-format stream-json` | List, read, start &amp; continue (`--resume`), model switch, live partial message stream, workspace files |
+| **Antigravity CLI (`agy`)** | Read / Write | Official `agy acp --stdio` (`session/list`, `load`, `new`, `prompt`, `cancel`) | List, read, start &amp; continue sessions, live tool/thinking stream, stop, workspace files, CLI handoff |
+| **Antigravity Desktop 2.0** | Read-Only Monitor | Read-only tail watcher over desktop `transcript.jsonl` | Live read-only monitoring, history, workspace files, and one-tap **CLI Handoff** into `antigravity-cli` |
+
+---
+
+## Install & Quick Start
+
+1. **Install OPL Link on Android**:
+   - **Recommended for cloud-only mobile use**: Open [`https://remote.medopl.com`](https://remote.medopl.com) in Chrome and select **Add to Home Screen**.
+   - **Native APK**: Download [`app-base-release.apk`](https://github.com/gaofeng21cn/opl-link-android/releases/latest) (Remote Companion) or [`app-localHost-release.apk`](https://github.com/gaofeng21cn/opl-link-android/releases/latest) (includes Local Host runtime support) along with `SHA256SUMS.txt` from [GitHub Releases](https://github.com/gaofeng21cn/opl-link-android/releases):
+     ```sh
+     shasum -a 256 -c SHA256SUMS.txt --ignore-missing
+     ```
+2. **Start a Host** (or enable the on-device node on `localHost`):
+   - On Mac/Linux, install **[OPL Fleet Bridge](https://github.com/gaofeng21cn/opl-fleet-bridge)** or launch **[One Person Lab App](https://github.com/gaofeng21cn/one-person-lab-app)**.
+   - On an Android tablet running `localHost`, tap **Install / Update Runtime** then **Start Local Node**, and sign into your OPL Gateway account inside the embedded Studio Workbench.
+3. **Connect Anywhere**:
+   - Sign into the same OPL Gateway account inside OPL Link Android, or scan the Host's 120-second pairing QR code and confirm its public-key fingerprint.
+   - Check **App Updates** directly inside Settings at any time — no USB connection required for subsequent upgrades.
 
 ---
 
 ## Privacy & Security
 
-- **Each Harness remains its own source of truth**: Remote conversation databases, model credentials, execution loops, and permissions remain with the selected computer and Harness. Android does not start a competing agent loop or maintain a second remote history authority.
-- **Scoped OPL Cloud exchange**: For account discovery, exchange the OPL Gateway access token using `POST https://cloud.medopl.com/api/v2/client/service-grant` for a Relay-specific grant. The Android client uses that exact Cloud endpoint and sends the grant to Relay. It does not send the Gateway access token to Relay.
-- **End-to-end encrypted (`Noise_IK`)**: Every remote session establishes a `Noise_IK_25519_ChaChaPoly_SHA256` encrypted channel pinned to your computer's public identity key; Relay servers forward ciphertext only.
-- **Per-host Android Keystore isolation**: Transport keys and per-host bearer credentials are isolated per server, account, and host device ID inside Android Keystore.
-- **No silent offline replays**: If connectivity drops, drafts stay safe locally and write actions pause; sends, steers, interrupts, or approvals with unknown outcomes show a dedicated uncertain-state banner until verified from the host rather than auto-replaying.
-- **Strictly isolated on-device storage (Phase 2)**: Local node workspaces stay inside app-private POSIX storage (`context.filesDir`) exposed safely via Android `DocumentsProvider` and SAF import/export, and the local Studio loopback server (`127.0.0.1`) requires a per-launch random token.
-
----
-
-## Availability & Roadmap
-
-The Android OPL Link product has one native entry. Its primary experience connects to standalone OPL Link Hosts and the Host integrated with OPL App, with Harness capability and read-only state controlling available operations. Remote account discovery, production Host authorization, TURN/P2P selection, and recovery still need live acceptance. The optional local node has a separate upstream contract and runtime gate and appears as a peer Host when enabled. The Android app has installed and started the signed Studio 0.1.19 ARM64 runtime on an API 35 AVD. Runtime health, local Link bootstrap, Framework state access, Codex app-server initialization, authenticated `/first-run` WebView rendering, process cleanup, and 15-minute Doze recovery have passed. The isolated Codex home has no OpenAI account, so a signed-in turn remains pending. Phase 0 has no Go result, and no APK has been publicly released.
-
-| Track / Platform | Status | Notes |
-| --- | --- | --- |
-| **Cloud Web PWA (`remote.medopl.com`)** | **P0 Active Primary (Recommended)** | Served by [`opl-link`](https://github.com/gaofeng21cn/opl-link) `web/` with PWA manifest, mobile drawers, Remote Cockpit, and WebRTC + Noise IK. |
-| **Native Remote Companion (`base` APK)** | **P2 Public Beta (`GitHub Releases`)** | Signed `v0.2.x-beta` APKs (`targetSdk 35`, 16 KiB aligned, uncompressed `.so`); updated in batches rather than daily sync. |
-| **On-device Codex (`localHost` APK)** | **Deferred / Experimental (`AVD-proven`)** | Signed Studio 0.1.19 ARM64 flow passed API 35 AVD smoke (`emulator_qualified`); `localHostRelease` remains disabled until unfreeze triggers. |
-| **iPhone & iPad (`opl-link`)** | P1 External Beta / Source Build | Tracked and distributed separately in [`gaofeng21cn/opl-link`](https://github.com/gaofeng21cn/opl-link). |
-
-> Background push notifications (FCM) are not promised for Phase 1; bringing the app back to the foreground automatically reconnects and syncs latest host state. Local engineering checks use ARM64 Android 15/16 AVDs (`emulator_qualified`), while OEM ROM behavior (such as Xiaomi HyperOS background policies) will be validated via GitHub Releases beta device reports ([`.github/ISSUE_TEMPLATE/beta-device-report.md`](.github/ISSUE_TEMPLATE/beta-device-report.md)).
+- **Host-Owned Truth**: Conversation databases, credentials, execution loops, and workspace permissions remain on the owning Host (desktop or isolated `localHost` POSIX sandbox). Android maintains zero competing remote history authority.
+- **Scoped Cloud Exchange**: Account discovery exchanges OPL Gateway tokens at `POST https://cloud.medopl.com/api/v2/client/service-grant` for Relay-scoped grants; Gateway tokens are never sent to Relay servers.
+- **End-to-End Encrypted (`Noise_IK`)**: Every transport hop establishes a `Noise_IK_25519_ChaChaPoly_SHA256` encrypted session pinned to the Host's public identity key; Relay servers forward ciphertext only.
+- **Per-Host Android Keystore Isolation**: Keys and per-host bearer tokens are isolated by `serverOrigin | accountScope | hostDeviceId` inside Android Keystore.
+- **No Silent Offline Replays**: Disconnections preserve drafts locally and pause writes; uncertain mutations surface an explicit state-verification banner until confirmed from the Host.
+- **Cryptographic Supply-Chain Checks**: APK updates enforce HTTPS allowlist + SHA-256 + signing certificate pinning (`PINNED_RELEASE_CERT_SHA256`); ARM64 runtime updates require pinned Ed25519 SSHSIG verification and enforce strict loopback origin checks (`127.0.0.1`) with per-launch random authentication tokens.
 
 ---
 
 ## For Developers & Contributors
 
 <details>
-<summary>For Developers & Contributors (Architecture, Blueprint & Verification)</summary>
+<summary><strong>Architecture, Build Flavors &amp; Verification Commands</strong></summary>
 
-### Current Repository State
+### Prerequisites & Locked Engineering Baseline
 
-The Android blueprint records the five-module project and protocol baseline. Report remote companion and local-node outcomes separately. [Android blueprint](contracts/android-blueprint.json) · [Delivery plan](docs/delivery-plan.md) · [Phase 0 PoC plan](docs/phase-0-poc-plan.md)
-
-### Locked Engineering Baseline
-
-1. **Repository & Cross-Repo SSOT Boundaries**: `gaofeng21cn/opl-link-android` is maintained separately from the iOS/Relay repo [`opl-link`](https://github.com/gaofeng21cn/opl-link). Canonical cross-repo product, wire, internet, and companion-extension SSOT lives in [`one-person-lab-app`](https://github.com/gaofeng21cn/one-person-lab-app).
-2. **UI, Toolchain & Binary Compliance**: `Kotlin + Jetpack Compose + Material 3 Adaptive` covers `Compact (<600dp)` phones, `Medium (600–840dp)` foldables, and `Expanded (>=840dp)` tablets from one adaptive layout (`minSdk = 29`, `compileSdk = 35`, `targetSdk = 35`, primary ABI `arm64-v8a`, mandatory **16KB ELF alignment** for all `.so` libraries). Build flavors strictly separate `base` (Phase 1 store-compliant, zero `PRoot`) from `localHost` (Phase 2 sideload).
-3. **Protocol & Security**: Uses the `opl_link_studio_wire.v2` 14-method allowlist, including on-demand `readThreadItem`, and routes actions to the selected Host and Harness. It uses `RTCH` (`12-byte` header, `8 KiB` chunk) and `DSHF` (`17-byte` header, `48 KiB` chunk) over pinned `Noise_IK_25519_ChaChaPoly_SHA256`. Credentials are isolated by `serverOrigin | accountScope | hostDeviceId`; each transport path change starts a fresh connection, Noise session, and epoch.
-4. **Workspace Storage**: Phase 2 local workspaces reside in app-private POSIX storage (`context.filesDir/workspaces`) bridged externally via `OplWorkspaceDocumentsProvider`, System Share, and SAF import/export (no direct `git`/`codex` execution on `/sdcard` FUSE).
-5. **AVD Profiles & Honest Evidence Tiers**: With no local Android physical devices, development and local gates run on Apple Silicon Mac **ARM64 Android 15/16 AVDs** configured after flagship Xiaomi phone (`xiaomi-flagship-phone-api35`) and tablet (`xiaomi-flagship-tablet-api35`) profiles, strictly labeled `emulator_qualified`. Real OEM ROM, HyperOS background policy, and cellular NAT behavior require `beta_physical_device_readback` via [`.github/ISSUE_TEMPLATE/beta-device-report.md`](.github/ISSUE_TEMPLATE/beta-device-report.md).
+- **Toolchain**: JDK 21, Android SDK (`compileSdk = 35`, `targetSdk = 35`, `minSdk = 29`, primary ABI `arm64-v8a`, mandatory **16 KiB ELF page alignment** for all `.so` libraries), Node.js 22+/24+.
+- **Modules**: `:app` (`base` vs `localHost` flavors), `:core:link-protocol` (pure JVM, zero `android.*` imports), `:core:link-transport` (`Noise_IK`, WebRTC `DataChannel`, `AppUpdater`), `:core:local-runtime` (`localHost` only — PRoot, SSHSIG verifier, `RuntimeOnlineUpdater`), `:feature:companion-ui` (Compose Material 3 Adaptive).
+- **Icons**: Launcher resources sync directly from the official OPL Link iOS Liquid Glass icon via [`scripts/android/sync-launcher-icon.sh`](scripts/android/sync-launcher-icon.sh).
 
 ### Local Verification
 
 ```sh
-npm test
-# Set JAVA_HOME to JDK 21 and ANDROID_HOME to the Android SDK first.
-./gradlew :core:link-protocol:test
-./gradlew :app:compileBaseDebugKotlin :app:compileLocalHostDebugKotlin
-```
+export JAVA_HOME=/path/to/jdk-21
+export ANDROID_HOME=/path/to/android-sdk
 
-`npm test` runs [`scripts/validate.mjs`](scripts/validate.mjs) to verify all JSON files, every local relative Markdown link across the repository, required blueprint/fixture/branding files, [`contracts/android-blueprint.json`](contracts/android-blueprint.json) invariants, and Noise test vectors ([`fixtures/protocol/noise-ik.json`](fixtures/protocol/noise-ik.json), [`fixtures/protocol/node-noise-peer.mjs`](fixtures/protocol/node-noise-peer.mjs)).
+# 1. Validate JSON, relative doc links, protocol fixtures, and pure-JVM boundary
+npm test
+
+# 2. Run unit test suites
+./gradlew :core:link-protocol:test :core:link-transport:testDebugUnitTest :core:local-runtime:testDebugUnitTest :feature:companion-ui:testDebugUnitTest
+
+# 3. Compile both flavors
+./gradlew :app:compileBaseDebugKotlin :app:compileLocalHostDebugKotlin
+
+# 4. Build release APKs and verify 16 KiB ELF/ZIP alignment
+./scripts/android/build-release.sh
+```
 
 ### Engineering Documentation Index
 
 | Document | Purpose |
 | --- | --- |
-| [`AGENTS.md`](AGENTS.md) | Engineering constraints, ownership boundaries, and red lines for implementation agents |
+| [`AGENTS.md`](AGENTS.md) | Engineering constraints, ownership boundaries, and red lines |
 | [`PRODUCT.md`](PRODUCT.md) | Product entry index routing to local and upstream product SSOT |
-| [`DESIGN.md`](DESIGN.md) | Color palette, three-state WindowSizeClass layouts, adaptive icon, tablet WebView, and accessibility spec |
-| [`docs/product.md`](docs/product.md) | Native Android product experience and Phase 2 local-node scope SSOT |
-| [`docs/architecture.md`](docs/architecture.md) | Gradle multi-module topology, `opl_link_studio_wire.v2` / `Noise_IK` spec, Keystore, and Phase 2 local runtime design |
-| [`docs/delivery-plan.md`](docs/delivery-plan.md) | Phase 0–3 Work Packages, exit gates, and evidence qualification tiers |
+| [`DESIGN.md`](DESIGN.md) | Palette, adaptive `WindowSizeClass` layouts, icon pipeline, and accessibility spec |
+| [`docs/product.md`](docs/product.md) | Native Android product experience and Phase 2 local-node SSOT |
+| [`docs/architecture.md`](docs/architecture.md) | Gradle module topology, `opl_link_studio_wire.v2` / `Noise_IK`, Keystore, and PRoot runtime design |
+| [`docs/delivery-plan.md`](docs/delivery-plan.md) | Phased work packages, release gates, and evidence qualification tiers |
 | [`docs/phase-0-poc-plan.md`](docs/phase-0-poc-plan.md) | Phase 0 ARM64 AVD + PRoot + Codex PoC procedures and Go/No-Go metrics |
-| [`docs/testing-and-avd.md`](docs/testing-and-avd.md) | Xiaomi phone/tablet ARM64 AVD profiles, test tiers, and physical-device boundaries |
+| [`docs/testing-and-avd.md`](docs/testing-and-avd.md) | AVD profiles, unit/instrumentation suites, and physical-device test procedures |
 | [`contracts/android-blueprint.json`](contracts/android-blueprint.json) | Machine-readable local engineering blueprint manifest |
-| [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) | Pinned upstream protocol/design references and dependency admission rules |
+| [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) | Upstream protocol/dependency pins (`WebRTC Android SDK`, `Bouncy Castle`, `Termux PRoot`) |
 
 ### Upstream Cross-Repo SSOT
 
-- Android Roadmap: [`opl-link-android-plan.md`](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/docs/product/opl-link-android-plan.md)
-- Companion Product Contract: [`app-remote-companion.json`](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion.json)
-- Companion Wire Contract: [`app-remote-companion-wire.json`](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-wire.json)
-- Internet Access Contract: [`app-remote-companion-internet.json`](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-internet.json)
-- Phone Extensions Contract: [`app-remote-companion-extensions.json`](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-extensions.json)
-- iOS & Relay Reference Repo: [`opl-link` (iOS + Relay Service)](https://github.com/gaofeng21cn/opl-link)
+- [Android Plan (`opl-link-android-plan.md`)](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/docs/product/opl-link-android-plan.md)
+- [Companion Product Contract (`app-remote-companion.json`)](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion.json)
+- [Companion Wire Contract (`app-remote-companion-wire.json`)](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-wire.json)
+- [Internet Access Contract (`app-remote-companion-internet.json`)](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-internet.json)
+- [iOS &amp; Relay Reference Repo (`gaofeng21cn/opl-link`)](https://github.com/gaofeng21cn/opl-link)
 
 </details>
+
+---
+
+## License
+
+OPL Link Android is licensed under the [Apache License 2.0](./LICENSE). Third-party components retain their respective licenses in [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md) and [`licenses/`](./licenses).

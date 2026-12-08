@@ -330,8 +330,8 @@ class AppUpdater internal constructor(
 
     companion object {
         internal val RELEASES_API_URLS = listOf(
+            "https://api.github.com/repos/gaofeng21cn/opl-link-android/releases?per_page=15",
             "https://api.github.com/repos/gaofeng21cn/opl-link/releases?per_page=15",
-            "https://api.github.com/repos/gaofeng21cn/opl-link-android/releases?per_page=12",
         )
         internal const val PINNED_RELEASE_CERT_SHA256 =
             "06656ff9f6f32d4e42670b3128391a8f6d5d350057ad816e049114b41923e814"
