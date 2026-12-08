@@ -9,6 +9,11 @@ sealed interface ProjectIdentity {
     data object Temporary : ProjectIdentity
 }
 
+data class SanitizedUserMessage(
+    val text: String,
+    val hadCrossBackendHandoff: Boolean = false,
+)
+
 data class CanonicalThread(
     val canonicalThreadId: String,
     val title: String,
@@ -40,6 +45,8 @@ data class CanonicalThread(
         private val hiddenTags = listOf(
             "system-reminder", "available_skills", "skill_content", "ADDITIONAL_METADATA",
             "USER_SETTINGS_CHANGE", "CONTEXT_SUMMARY", "SYSTEM_MESSAGE", "proposed_plan", "task_notification",
+            "opl_cross_backend_handoff", "opl_runtime_capabilities", "opl_standard_agent_selection",
+            "opl_invoked_skills", "opl_local_attachments", "opl_developer_instructions",
         )
         private val hiddenBlocksAndTails = hiddenTags.flatMap { tag ->
             listOf(
@@ -50,6 +57,7 @@ data class CanonicalThread(
         private val strayTag = Regex("""(?i)</?(?:USER_REQUEST|${hiddenTags.joinToString("|")})[^>]*>""")
         private val lineNoise = listOf(
             Regex("""(?im)^.*(?:The current local time is:|The user changed setting\b|Time sampled while preparing turn\b|Browser time zone for this request:|Elapsed since the preceding model-visible message:)[^\n]*$"""),
+            Regex("""(?im)^\[Application time context:[^\]]*\][\s\p{Z}]*$"""),
             Regex("""(?im)^(?:(?:user|用户)[\s\p{Z}]*[:：][\s\p{Z}]*)?\[model changed:[^\]]*\][\s\p{Z}]*$"""),
             Regex("""(?im)^(?:以下是先前会话记录.*|The following information describes your current session:.*|Current working directory:.*|Current DSH .*|Current DeepSeek Harness .*|Approval prompts are disabled.*|You are the root agent.*|To message other agents.*|Use list_agents.*|Instructions from:.*|A skill is a reusable set of.*)$"""),
         )
@@ -73,6 +81,30 @@ data class CanonicalThread(
             }.firstOrNull { line ->
                 line.isNotEmpty() && !boilerplateHeading.matches(line) && !punctuationOnly.matches(line)
             }.orEmpty()
+        }
+
+        private val handoffBlock = Regex(
+            """(?i)<opl_cross_backend_handoff\b[^>]*>[\s\S]*?(?:</opl_cross_backend_handoff>|$)""",
+        )
+        private val oplInjectedBlocks = Regex(
+            """(?i)<(?:opl_cross_backend_handoff|opl_runtime_capabilities|opl_standard_agent_selection|opl_invoked_skills|opl_local_attachments|opl_developer_instructions)\b[^>]*>[\s\S]*?(?:</(?:opl_cross_backend_handoff|opl_runtime_capabilities|opl_standard_agent_selection|opl_invoked_skills|opl_local_attachments|opl_developer_instructions)>|$)""",
+        )
+        private val appTimeContext = Regex("""\[Application time context:[^\]]*\]""")
+        private val excessBlankLines = Regex("""\n{3,}""")
+
+        fun sanitizeUserMessageBody(raw: String): SanitizedUserMessage {
+            if (!raw.contains("<opl_", ignoreCase = true) && !raw.contains("[Application time context:")) {
+                return SanitizedUserMessage(raw, hadCrossBackendHandoff = false)
+            }
+            val normalized = raw.replace("\r\n", "\n").replace('\r', '\n')
+            val hadHandoff = handoffBlock.containsMatchIn(normalized)
+            var cleaned = oplInjectedBlocks.replace(normalized, "\n")
+            cleaned = appTimeContext.replace(cleaned, "\n")
+            cleaned = excessBlankLines.replace(cleaned, "\n\n").trim()
+            return SanitizedUserMessage(
+                text = cleaned.ifEmpty { normalized.trim() },
+                hadCrossBackendHandoff = hadHandoff,
+            )
         }
 
         fun decode(value: JsonValue): CanonicalThread {

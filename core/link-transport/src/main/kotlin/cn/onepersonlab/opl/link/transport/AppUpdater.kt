@@ -440,6 +440,7 @@ class AppUpdater internal constructor(
             "github.com",
             "objects.githubusercontent.com",
             "release-assets.githubusercontent.com",
+            "dl.medopl.com",
         )
 
         internal fun expectedAssetName(@Suppress("UNUSED_PARAMETER") flavor: String): String =
