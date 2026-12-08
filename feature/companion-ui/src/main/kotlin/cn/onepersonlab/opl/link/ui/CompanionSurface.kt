@@ -4,22 +4,31 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -36,6 +45,8 @@ import cn.onepersonlab.opl.link.transport.AppInstallLaunchResult
 import cn.onepersonlab.opl.link.transport.AppReleaseInfo
 import cn.onepersonlab.opl.link.transport.AppUpdateCheckResult
 import cn.onepersonlab.opl.link.transport.AppUpdater
+import cn.onepersonlab.opl.link.transport.GatewayProfile
+import cn.onepersonlab.opl.link.transport.GatewayUsageSummary
 import cn.onepersonlab.opl.link.transport.HostRef
 import cn.onepersonlab.opl.link.transport.LinkRepository
 import kotlinx.coroutines.CancellationException
@@ -51,6 +62,24 @@ private val AccentLight = androidx.compose.ui.graphics.Color(0xFF4C65AD)
 private val AccentDark = androidx.compose.ui.graphics.Color(0xFFA2BAF2)
 private val AmberLight = androidx.compose.ui.graphics.Color(0xFF946013)
 private val AmberDark = androidx.compose.ui.graphics.Color(0xFFE7B768)
+
+private val HostRef.isLocalHost: Boolean get() = key == LinkRepository.LOCAL_HOST_KEY
+private val HostRef.displayTitle: String get() = if (isLocalHost) "本机" else name
+private val HostRef.displaySubtitle: String get() = if (isLocalHost) "本机（平板节点 · $name）" else name
+
+private fun humanRemoteStatus(status: String?, reasonCode: String?, enabled: Boolean): String = when {
+    !enabled -> "仅本机可用"
+    status == "account_required" || reasonCode == "account_required" -> "等待同步 OPL 账号"
+    status in setOf("connected", "online", "ready") -> "远控在线 · 跨设备可达"
+    status in setOf("connecting", "reconnecting") -> "正在连接中继…"
+    else -> "远程已开启"
+}
+
+internal fun formatQuotaAmount(amount: Double?, currency: String = "USD"): String {
+    if (amount == null) return "--"
+    val symbol = if (currency.equals("CNY", ignoreCase = true) || currency.equals("RMB", ignoreCase = true)) "¥" else "$"
+    return String.format(Locale.US, "%s%,.2f", symbol, amount)
+}
 
 @Composable
 fun OplLinkTheme(content: @Composable () -> Unit) {
@@ -92,6 +121,20 @@ fun AppRoot(
     var codexSetupDialogOpen by remember { mutableStateOf(false) }
     val widthClass = currentWindowAdaptiveInfo().windowSizeClass.windowWidthSizeClass
     val localState = localRuntimeManager?.state?.collectAsState()?.value
+    var gatewayProfile by remember(repository) { mutableStateOf(repository.account.profile()) }
+    var gatewayUsage by remember(repository) { mutableStateOf<GatewayUsageSummary?>(null) }
+    val refreshAccountSummary: () -> Unit = {
+        scope.launch {
+            gatewayProfile = withContext(Dispatchers.IO) { runCatching { repository.account.profile() }.getOrNull() }
+            val fetched = withContext(Dispatchers.IO) { runCatching { repository.account.refreshAccountSummary() }.getOrNull() }
+            if (fetched != null) {
+                gatewayProfile = fetched.first
+                gatewayUsage = fetched.second
+            } else if (gatewayProfile == null) {
+                gatewayUsage = null
+            }
+        }
+    }
     val canOpenWorkbench = widthClass == WindowWidthSizeClass.EXPANDED &&
         model.selectedHost?.key == LinkRepository.LOCAL_HOST_KEY &&
         localState?.status == LocalHostRuntimeStatus.RUNNING
@@ -102,6 +145,17 @@ fun AppRoot(
         mutableStateOf(localState?.status == LocalHostRuntimeStatus.RUNNING)
     }
     val currentStatus by rememberUpdatedState(model.status)
+
+    LaunchedEffect(repository) {
+        refreshAccountSummary()
+    }
+    LaunchedEffect(model.pairedHosts, localState?.status) {
+        if (model.selectedHost == null && model.pairedHosts.isNotEmpty()) {
+            val targetHost = model.pairedHosts.firstOrNull { it.key == LinkRepository.LOCAL_HOST_KEY }
+                ?: model.pairedHosts.first()
+            model.selectHost(targetHost)
+        }
+    }
 
     LaunchedEffect(appUpdater) {
         val updater = appUpdater ?: return@LaunchedEffect
@@ -159,15 +213,23 @@ fun AppRoot(
             TopAppBar(
                 title = {
                     Column {
-                        Text("OPL Link", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        model.selectedHost?.let {
-                            Text(
-                                it.name,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("OPL Link", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            model.selectedHost?.let { host ->
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                ) {
+                                    Text(
+                                        host.displaySubtitle,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
                         }
                     }
                 },
@@ -180,13 +242,13 @@ fun AppRoot(
                 },
                 actions = {
                     if (canOpenWorkbench) {
-                        TextButton(onClick = { workbenchOpen = !workbenchOpen }) {
-                            Text(if (workbenchOpen) "退出工作台" else "打开完整工作台")
+                        FilledTonalButton(
+                            onClick = { workbenchOpen = !workbenchOpen },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(end = 6.dp),
+                        ) {
+                            Text(if (workbenchOpen) "返回对话" else "完整工作台", maxLines = 1)
                         }
-                        if (!workbenchOpen) TextButton(onClick = {
-                            workbenchOnboarding = true
-                            workbenchOpen = true
-                        }) { Text("首次配置") }
                     }
                     model.selectedHost?.let { host ->
                         ConnectionStatusCapsule(
@@ -230,7 +292,11 @@ fun AppRoot(
                         }
                     }
                     IconButton(onClick = model::refresh, enabled = !model.loading) { Text("↻", style = MaterialTheme.typography.titleLarge) }
-                    TextButton(onClick = { showConnections = true }) { Text("连接") }
+                    AccountTopActionPill(
+                        profile = gatewayProfile,
+                        showBalance = widthClass == WindowWidthSizeClass.EXPANDED,
+                        onClick = { showConnections = true },
+                    )
                 },
             )
         },
@@ -245,11 +311,17 @@ fun AppRoot(
                     model.back()
                 }
                 if (target?.thread != null && (model.detail != null || model.loading)) {
-                    ConversationPane(model, pendingShare, {
-                        pendingShare = null
-                        clearIncoming(context)
-                        onShareIntentConsumed()
-                    }, Modifier.fillMaxSize())
+                    ConversationPane(
+                        model = model,
+                        share = pendingShare,
+                        clearShare = {
+                            pendingShare = null
+                            clearIncoming(context)
+                            onShareIntentConsumed()
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                        modelRefreshKey = Triple(localState?.remoteStatus, gatewayProfile?.id, model.harnesses.size),
+                    )
                 } else DirectoryPane(
                     model, model::newConversation, localRuntimeManager, openCodexSetup,
                     { showConnections = true }, Modifier.fillMaxSize(),
@@ -257,7 +329,14 @@ fun AppRoot(
             } else {
                 val narrow = !expanded
                 Row(Modifier.fillMaxSize()) {
-                    HostRail(model.pairedHosts, selected, model::selectHost, narrow)
+                    HostRail(
+                        hosts = model.pairedHosts,
+                        selected = selected,
+                        profile = gatewayProfile,
+                        onSelect = model::selectHost,
+                        onOpenAccount = { showConnections = true },
+                        narrow = narrow,
+                    )
                     if (canOpenWorkbench && workbenchOpen) {
                         localRuntimeManager?.Workbench({
                             workbenchOpen = false
@@ -273,11 +352,17 @@ fun AppRoot(
                             Modifier.width(340.dp).fillMaxHeight(),
                         )
                         VerticalDivider(Modifier.fillMaxHeight().width(1.dp))
-                        ConversationPane(model, pendingShare, {
-                            pendingShare = null
-                            clearIncoming(context)
-                            onShareIntentConsumed()
-                        }, Modifier.weight(1f).fillMaxHeight())
+                        ConversationPane(
+                            model = model,
+                            share = pendingShare,
+                            clearShare = {
+                                pendingShare = null
+                                clearIncoming(context)
+                                onShareIntentConsumed()
+                            },
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                            modelRefreshKey = Triple(localState?.remoteStatus, gatewayProfile?.id, model.harnesses.size),
+                        )
                     } else if (selected == null || target?.thread == null) {
                         DirectoryPane(
                             model, model::newConversation, localRuntimeManager, openCodexSetup,
@@ -286,11 +371,17 @@ fun AppRoot(
                     } else {
                         ThreadListPane(model, Modifier.width(286.dp).fillMaxHeight())
                         VerticalDivider(Modifier.fillMaxHeight().width(1.dp))
-                        ConversationPane(model, pendingShare, {
-                            pendingShare = null
-                            clearIncoming(context)
-                            onShareIntentConsumed()
-                        }, Modifier.weight(1f).fillMaxHeight())
+                        ConversationPane(
+                            model = model,
+                            share = pendingShare,
+                            clearShare = {
+                                pendingShare = null
+                                clearIncoming(context)
+                                onShareIntentConsumed()
+                            },
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                            modelRefreshKey = Triple(localState?.remoteStatus, gatewayProfile?.id, model.harnesses.size),
+                        )
                     }
                 }
             }
@@ -339,7 +430,13 @@ fun AppRoot(
 
     if (showConnections) {
         ConnectionSheet(
-            repo = repository, account = repository.account, paired = model.pairedHosts, initialLink = firstLink,
+            repo = repository,
+            account = repository.account,
+            paired = model.pairedHosts,
+            initialLink = firstLink,
+            localState = localState,
+            initialProfile = gatewayProfile,
+            initialUsage = gatewayUsage,
             onConnected = {
                 model.paired(it)
                 showConnections = false
@@ -347,7 +444,11 @@ fun AppRoot(
                 onPairLinkConsumed()
             },
             onRemoved = { model.removeHost(it); model.refreshPairedHosts() },
-            onSignOut = model::signOut,
+            onSignOut = {
+                gatewayProfile = null
+                gatewayUsage = null
+                model.signOut()
+            },
             dismiss = {
                 showConnections = false
                 if (firstLink != null) { firstLink = null; onPairLinkConsumed() }
@@ -359,6 +460,15 @@ fun AppRoot(
                     res
                 }
             } else null,
+            onAccountChanged = { updatedProfile, updatedUsage ->
+                if (updatedProfile != null) {
+                    gatewayProfile = updatedProfile
+                    if (updatedUsage != null) gatewayUsage = updatedUsage else refreshAccountSummary()
+                } else {
+                    gatewayProfile = null
+                    gatewayUsage = null
+                }
+            },
         )
     }
 
@@ -534,7 +644,7 @@ private fun ConnectionDiagnosticsDialog(
     val pathText = transportBadgeLabel(host, connected, loading, evidence)
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("连接诊断 · ${host.name}") },
+        title = { Text("连接诊断 · ${host.displayTitle}") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("当前路径：$pathText", style = MaterialTheme.typography.bodyMedium)
@@ -618,16 +728,164 @@ private fun clearIncoming(context: android.content.Context) {
 }
 
 @Composable
-private fun HostRail(hosts: List<HostRef>, selected: HostRef?, onSelect: (HostRef) -> Unit, narrow: Boolean) {
-    NavigationRail(Modifier.width(if (narrow) 72.dp else 212.dp), containerColor = MaterialTheme.colorScheme.surface) {
-        if (!narrow) Text("电脑", Modifier.padding(horizontal = 20.dp, vertical = 12.dp), style = MaterialTheme.typography.titleMedium)
-        hosts.forEach { host ->
-            NavigationRailItem(
-                selected = host.key == selected?.key, onClick = { onSelect(host) },
-                icon = { Text(if (narrow) host.name.take(1).uppercase(Locale.ROOT) else if (host.key == LinkRepository.LOCAL_HOST_KEY) "📱" else "⌘") },
-                label = { Text(host.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }, alwaysShowLabel = !narrow,
-                modifier = if (narrow) Modifier else Modifier.fillMaxWidth(),
-            )
+private fun AccountTopActionPill(
+    profile: GatewayProfile?,
+    showBalance: Boolean,
+    onClick: () -> Unit,
+) {
+    if (profile == null) {
+        TextButton(onClick = onClick) { Text("登录 OPL") }
+        return
+    }
+    val text = buildString {
+        append(profile.label)
+        if (showBalance && profile.balance != null) {
+            append(" · ")
+            append(formatQuotaAmount(profile.balance, profile.currency))
+        }
+    }
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(999.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        modifier = Modifier.padding(end = 8.dp),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(
+                modifier = Modifier.size(18.dp).background(MaterialTheme.colorScheme.primary, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    profile.label.take(1).uppercase(Locale.ROOT),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onPrimary,
+                )
+            }
+            Text(text, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun LocalTabletGlyph(color: androidx.compose.ui.graphics.Color, modifier: Modifier = Modifier.size(20.dp)) {
+    Canvas(modifier) {
+        val stroke = 2.dp.toPx()
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(size.width * 0.10f, size.height * 0.16f),
+            size = Size(size.width * 0.80f, size.height * 0.68f),
+            cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
+            style = Stroke(width = stroke),
+        )
+        drawLine(
+            color = color,
+            start = Offset(size.width * 0.36f, size.height * 0.72f),
+            end = Offset(size.width * 0.64f, size.height * 0.72f),
+            strokeWidth = stroke,
+        )
+    }
+}
+
+@Composable
+private fun DesktopMonitorGlyph(color: androidx.compose.ui.graphics.Color, modifier: Modifier = Modifier.size(20.dp)) {
+    Canvas(modifier) {
+        val stroke = 2.dp.toPx()
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(size.width * 0.10f, size.height * 0.16f),
+            size = Size(size.width * 0.80f, size.height * 0.52f),
+            cornerRadius = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx()),
+            style = Stroke(width = stroke),
+        )
+        drawLine(
+            color = color,
+            start = Offset(size.width * 0.50f, size.height * 0.68f),
+            end = Offset(size.width * 0.50f, size.height * 0.84f),
+            strokeWidth = stroke,
+        )
+        drawLine(
+            color = color,
+            start = Offset(size.width * 0.32f, size.height * 0.84f),
+            end = Offset(size.width * 0.68f, size.height * 0.84f),
+            strokeWidth = stroke,
+        )
+    }
+}
+
+@Composable
+private fun HostRail(
+    hosts: List<HostRef>,
+    selected: HostRef?,
+    profile: GatewayProfile?,
+    onSelect: (HostRef) -> Unit,
+    onOpenAccount: () -> Unit,
+    narrow: Boolean,
+) {
+    NavigationRail(
+        modifier = Modifier.width(if (narrow) 76.dp else 220.dp).fillMaxHeight(),
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(Modifier.fillMaxHeight().padding(vertical = 8.dp)) {
+            if (!narrow) {
+                Text(
+                    "设备",
+                    Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+            Column(Modifier.weight(1f).padding(horizontal = if (narrow) 0.dp else 6.dp)) {
+                hosts.forEach { host ->
+                    val isSelected = host.key == selected?.key
+                    NavigationRailItem(
+                        selected = isSelected,
+                        onClick = { onSelect(host) },
+                        icon = {
+                            val tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            if (host.isLocalHost) LocalTabletGlyph(tint) else DesktopMonitorGlyph(tint)
+                        },
+                        label = {
+                            Text(
+                                host.displayTitle,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        alwaysShowLabel = true,
+                        modifier = if (narrow) Modifier else Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+            if (!narrow) {
+                Surface(
+                    onClick = onOpenAccount,
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            profile?.label ?: "未登录 OPL 账号",
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            if (profile?.balance != null) "余额 ${formatQuotaAmount(profile.balance, profile.currency)}"
+                            else if (profile != null) profile.email
+                            else "点击登录或扫码配对",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -660,9 +918,10 @@ private fun HostAndHarnessSelector(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val host = model.selectedHost
+    val title = model.selectedHost?.displayTitle ?: "设备与会话"
     Column(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("电脑与 Agent", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             if (host != null) {
                 FilterChip(
                     selected = model.showArchived,
@@ -675,7 +934,7 @@ private fun HostAndHarnessSelector(
         if (model.pairedHosts.size > 1 || (host == null && model.pairedHosts.isNotEmpty())) {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 model.pairedHosts.forEach { ref ->
-                    FilterChip(host?.key == ref.key, { model.selectHost(ref) }, label = { Text(ref.name) })
+                    FilterChip(host?.key == ref.key, { model.selectHost(ref) }, label = { Text(ref.displayTitle) })
                 }
             }
         }
@@ -755,25 +1014,48 @@ private fun LocalRuntimeCard(
         if (snapshot.status != LocalHostRuntimeStatus.RUNNING) expanded = true
     }
 
-    Card(Modifier.fillMaxWidth().padding(top = 6.dp)) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
                 Modifier.fillMaxWidth().clickable { expanded = !expanded },
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text("本机节点 / Linux 运行时", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                Text(snapshot.status.label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                LocalTabletGlyph(MaterialTheme.colorScheme.primary, Modifier.size(18.dp))
+                Text("本机节点 · OPL App Core", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (snapshot.status == LocalHostRuntimeStatus.RUNNING) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else MaterialTheme.colorScheme.surfaceVariant,
+                ) {
+                    Text(
+                        snapshot.status.label,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (snapshot.status == LocalHostRuntimeStatus.RUNNING) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             val summaryParts = buildList {
                 snapshot.version?.let { add("v$it") }
                 if (snapshot.seccompAccelerated == true) add("seccomp 加速")
                 if (snapshot.status == LocalHostRuntimeStatus.RUNNING) {
-                    add(if (snapshot.remoteEnabled) "远程已开启(${snapshot.remoteStatus ?: "online"})" else "仅本机回环")
+                    add(humanRemoteStatus(snapshot.remoteStatus, snapshot.remoteReasonCode, snapshot.remoteEnabled))
                 }
             }
             if (summaryParts.isNotEmpty()) {
                 Text(summaryParts.joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            val needsLocalAccount = snapshot.status == LocalHostRuntimeStatus.RUNNING &&
+                (snapshot.remoteStatus == "account_required" || snapshot.remoteReasonCode == "account_required")
             if (expanded) {
                 Text(snapshot.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 snapshot.updateProgress?.let { progress ->
@@ -795,10 +1077,10 @@ private fun LocalRuntimeCard(
                         }) { Text("本地导入") }
                     }
                     if (snapshot.status == LocalHostRuntimeStatus.RUNNING) {
-                        if (snapshot.remoteReasonCode == "account_required") {
-                            Button(enabled = !busy, onClick = openConnections) { Text("登录本机账号") }
+                        if (needsLocalAccount) {
+                            Button(enabled = !busy, onClick = openConnections) { Text("同步 OPL 账号到本机") }
                         }
-                        OutlinedButton(enabled = !busy, onClick = openCodexSetup) { Text("配置 Codex / 工作台") }
+                        OutlinedButton(enabled = !busy, onClick = openCodexSetup) { Text("配置工作台") }
                         OutlinedButton(enabled = !busy, onClick = {
                             busy = true
                             scope.launch {

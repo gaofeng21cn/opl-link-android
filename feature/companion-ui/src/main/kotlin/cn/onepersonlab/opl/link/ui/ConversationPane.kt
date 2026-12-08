@@ -12,6 +12,7 @@ import cn.onepersonlab.opl.link.protocol.Harness
 import cn.onepersonlab.opl.link.protocol.JsonValue
 import cn.onepersonlab.opl.link.protocol.LinkInvokeMethod
 import cn.onepersonlab.opl.link.transport.HostConnection
+import cn.onepersonlab.opl.link.transport.LinkRepository
 
 @Composable
 internal fun ConversationPane(
@@ -19,6 +20,7 @@ internal fun ConversationPane(
     share: Intent?,
     clearShare: () -> Unit,
     modifier: Modifier = Modifier,
+    modelRefreshKey: Any? = null,
 ) {
     val target = model.target
     val connection = model.connection
@@ -31,8 +33,9 @@ internal fun ConversationPane(
     var archive by remember(owner, thread?.canonicalThreadId) { mutableStateOf(false) }
     var renameValue by remember(owner, thread?.canonicalThreadId) { mutableStateOf(thread?.title.orEmpty()) }
 
+    val hostTitle = if (target?.host == LinkRepository.LOCAL_HOST_KEY) "本机" else connection?.capabilities?.name
     val shareTarget = listOfNotNull(
-        connection?.capabilities?.name,
+        hostTitle,
         harness?.name,
         thread?.title ?: if (target != null && target.thread == null) "新对话" else null,
     ).joinToString(" · ").ifBlank { null }
@@ -79,8 +82,9 @@ internal fun ConversationPane(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                 )
             }
-            target == null -> EmptySelection(Modifier.weight(1f))
+            target == null -> EmptySelection(hostTitle, Modifier.weight(1f))
             else -> EmptyConversation(
+                hostTitle = hostTitle,
                 target = target,
                 harness = harness,
                 writable = model.canWrite,
@@ -95,6 +99,7 @@ internal fun ConversationPane(
                 model = model,
                 connection = connection,
                 harness = harness,
+                modelRefreshKey = modelRefreshKey,
                 attachments = attachments,
                 onAttachmentsChange = { next ->
                     attachments.clear()
@@ -255,6 +260,7 @@ private fun Composer(
     model: CompanionModel,
     connection: HostConnection?,
     harness: Harness,
+    modelRefreshKey: Any?,
     attachments: List<PhoneAttachment>,
     onAttachmentsChange: (List<PhoneAttachment>) -> Unit,
     enabled: Boolean,
@@ -294,7 +300,7 @@ private fun Composer(
         }
         if (connection != null) {
             if (harness.supportsModels) {
-                ModelPicker(connection, harness, connection.capabilities.legacyStudio, choice) { choice = it }
+                ModelPicker(connection, harness, connection.capabilities.legacyStudio, choice, modelRefreshKey) { choice = it }
             } else {
                 Text(
                     "${harness.executionDisplayName} · ${harness.modelBehaviorDescription}",
@@ -357,16 +363,65 @@ private fun LoadingConversation() {
 }
 
 @Composable
-private fun EmptySelection(modifier: Modifier = Modifier) {
-    Column(modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("从左侧选择一台电脑和会话。", style = MaterialTheme.typography.titleMedium)
+private fun EmptySelection(hostTitle: String?, modifier: Modifier = Modifier) {
+    Column(
+        modifier.fillMaxSize().padding(32.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Surface(
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 1.dp,
+            modifier = Modifier.widthIn(max = 460.dp),
+        ) {
+            Column(
+                Modifier.padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    if (hostTitle != null) "在「$hostTitle」选择或新建对话" else "选择一台设备开始协作",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Text(
+                    if (hostTitle != null) "可从左侧会话列表打开历史任务，或点击「新对话」直接选择 Codex 或 Antigravity 模型发起任务。"
+                    else "启动本机节点即可在平板本地运行 OPL App Core，或点击右上角账号栏连接你的电脑。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }
 
 @Composable
-private fun EmptyConversation(target: Target, harness: Harness?, writable: Boolean, modifier: Modifier = Modifier) {
-    Column(modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(harness?.name ?: target.harness, style = MaterialTheme.typography.titleLarge)
-        Text(if (writable) "输入消息后即可在这台电脑上开始任务。" else "此 Harness 当前只提供阅读能力。", style = MaterialTheme.typography.bodyLarge)
+private fun EmptyConversation(hostTitle: String?, target: Target, harness: Harness?, writable: Boolean, modifier: Modifier = Modifier) {
+    Column(
+        modifier.fillMaxSize().padding(32.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Surface(
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 1.dp,
+            modifier = Modifier.widthIn(max = 480.dp),
+        ) {
+            Column(
+                Modifier.padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                val scopeLabel = listOfNotNull(hostTitle, harness?.executionDisplayName ?: target.harness).joinToString(" · ")
+                Text(scopeLabel, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    if (writable) "在下方选择模型（如 Codex 或 Antigravity Gemini）并输入任务目标即可开始。"
+                    else "此 Harness 当前只提供只读监看能力。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }

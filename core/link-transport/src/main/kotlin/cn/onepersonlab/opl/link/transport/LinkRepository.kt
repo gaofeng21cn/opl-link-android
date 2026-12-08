@@ -46,7 +46,7 @@ class LinkRepository(
             .map { HostRef(it.key, it.name) }
             .toList()
         val local = localHostAccess()?.let { HostRef(LOCAL_HOST_KEY, it.name) }
-        return (remote + listOfNotNull(local)).sortedWith(compareBy(HostRef::name, HostRef::key))
+        return listOfNotNull(local) + remote.sortedWith(compareBy(HostRef::name, HostRef::key))
     }
 
     /** Returns the local node's encrypted-at-rest bearer only to the local runtime bridge. */
