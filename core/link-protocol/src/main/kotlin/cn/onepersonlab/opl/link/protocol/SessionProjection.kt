@@ -36,7 +36,7 @@ data class CanonicalThread(
         ).map { Regex(it, RegexOption.IGNORE_CASE) }
         private val manySlashes = Regex("/{2,}")
         private val millisThreshold = BigDecimal("10000000000")
-        private val userRequest = Regex("""(?iU)<USER_REQUEST>\s*([\s\S]*?)\s*</USER_REQUEST>""")
+        private val userRequest = Regex("""(?i)<USER_REQUEST>[\s\p{Z}]*([\s\S]*?)[\s\p{Z}]*</USER_REQUEST>""")
         private val hiddenTags = listOf(
             "system-reminder", "available_skills", "skill_content", "ADDITIONAL_METADATA",
             "USER_SETTINGS_CHANGE", "CONTEXT_SUMMARY", "SYSTEM_MESSAGE", "proposed_plan", "task_notification",
@@ -50,12 +50,12 @@ data class CanonicalThread(
         private val strayTag = Regex("""(?i)</?(?:USER_REQUEST|${hiddenTags.joinToString("|")})[^>]*>""")
         private val lineNoise = listOf(
             Regex("""(?im)^.*(?:The current local time is:|The user changed setting\b|Time sampled while preparing turn\b|Browser time zone for this request:|Elapsed since the preceding model-visible message:)[^\n]*$"""),
-            Regex("""(?imU)^(?:(?:user|用户)\s*[:：]\s*)?\[model changed:[^\]]*\]\s*$"""),
+            Regex("""(?im)^(?:(?:user|用户)[\s\p{Z}]*[:：][\s\p{Z}]*)?\[model changed:[^\]]*\][\s\p{Z}]*$"""),
             Regex("""(?im)^(?:以下是先前会话记录.*|The following information describes your current session:.*|Current working directory:.*|Current DSH .*|Current DeepSeek Harness .*|Approval prompts are disabled.*|You are the root agent.*|To message other agents.*|Use list_agents.*|Instructions from:.*|A skill is a reusable set of.*)$"""),
         )
-        private val rolePrefix = Regex("""(?iU)^(?:user|assistant|用户)\s*[:：]\s*""")
-        private val headingPrefix = Regex("""(?U)^#+\s*""")
-        private val whitespace = Regex("""(?U)\s+""")
+        private val rolePrefix = Regex("""(?i)^(?:user|assistant|用户)[\s\p{Z}]*[:：][\s\p{Z}]*""")
+        private val headingPrefix = Regex("""^#+[\s\p{Z}]*""")
+        private val whitespace = Regex("""[\s\p{Z}]+""")
         private val boilerplateHeading = Regex(
             """(?i)^(?:#{1,6}\s*)?(?:user\s+prompt|user\s+request|会话上下文|context\s+summary|当前用户请求|current\s+user\s+request)\s*[:：]?$""",
         )

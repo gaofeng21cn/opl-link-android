@@ -1,49 +1,29 @@
 #!/usr/bin/env bash
 set -euo pipefail
-[[ $# -ge 2 && $# -le 4 ]] || { echo "usage: publish-beta.sh TAG BASE_APK [LOCAL_HOST_APK] [RELEASE_NOTES.md]" >&2; exit 2; }
+[[ $# -ge 2 && $# -le 3 ]] || { echo "usage: publish-beta.sh TAG BASE_APK [RELEASE_NOTES.md]" >&2; exit 2; }
 tag=$1
 base_apk=$2
-local_apk=""
-notes=""
-if [[ $# -eq 4 ]]; then
-  local_apk=$3
-  notes=$4
-elif [[ $# -eq 3 ]]; then
-  if [[ "$3" == *.apk ]]; then
-    local_apk=$3
-  else
-    notes=$3
-  fi
-fi
+notes=${3:-}
 : "${OPL_ANDROID_RELEASE_CERT_SHA256:?Set the existing maintainer release certificate SHA-256 fingerprint}"
 [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "Tag must be a versioned release tag" >&2; exit 2; }
 [[ -f "$base_apk" ]] || { echo "Base APK must exist" >&2; exit 2; }
-[[ $(basename "$base_apk") == app-base-release.apk ]] || { echo "First APK must be app-base-release.apk" >&2; exit 1; }
+[[ $(basename "$base_apk") == app-base-release.apk ]] || { echo "APK must be app-base-release.apk" >&2; exit 1; }
 check_base=$(python3 ./scripts/android/check-apk.py --release-certificate "$OPL_ANDROID_RELEASE_CERT_SHA256" "$base_apk")
 printf '%s\n' "$check_base"
-assets=("$base_apk#OPL Link Android base APK")
+assets=("$base_apk#OPL Link Android APK")
 sums_tmp=$(mktemp)
 generated_notes_tmp=""
 trap 'rm -f "$sums_tmp" ${generated_notes_tmp:+"$generated_notes_tmp"}' EXIT
 printf '%s  %s\n' "$(printf '%s' "$check_base" | python3 -c 'import json,sys;print(json.load(sys.stdin)["sha256"])')" "app-base-release.apk" >> "$sums_tmp"
 
-if [[ -n "$local_apk" ]]; then
-  [[ -f "$local_apk" && $(basename "$local_apk") == app-localHost-release.apk ]] || { echo "Second APK must be app-localHost-release.apk" >&2; exit 1; }
-  check_local=$(python3 ./scripts/android/check-apk.py --release-certificate "$OPL_ANDROID_RELEASE_CERT_SHA256" "$local_apk")
-  printf '%s\n' "$check_local"
-  assets+=("$local_apk#OPL Link Android localHost APK")
-  printf '%s  %s\n' "$(printf '%s' "$check_local" | python3 -c 'import json,sys;print(json.load(sys.stdin)["sha256"])')" "app-localHost-release.apk" >> "$sums_tmp"
-fi
-
 if [[ -n "$notes" ]]; then
   [[ -f "$notes" ]] || { echo "Release notes file must exist: $notes" >&2; exit 2; }
 else
   generated_notes_tmp=$(mktemp)
-  gen_args=(--tag "$tag" --base-apk "$base_apk" --output "$generated_notes_tmp")
-  if [[ -n "$local_apk" ]]; then
-    gen_args+=(--local-apk "$local_apk")
-  fi
-  node ./scripts/android/generate-release-notes.mjs "${gen_args[@]}"
+  node ./scripts/android/generate-release-notes.mjs \
+    --tag "$tag" \
+    --base-apk "$base_apk" \
+    --output "$generated_notes_tmp"
   notes="$generated_notes_tmp"
 fi
 

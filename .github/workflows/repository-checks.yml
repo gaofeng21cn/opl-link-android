@@ -33,12 +33,11 @@ jobs:
             "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platforms;android-35" "build-tools;35.0.0"
           fi
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
-      - name: Test protocol, transport, local runtime, and Companion
+      - name: Test protocol, transport, and Companion
         env:
           OPL_NOISE_NODE_MODULE_ROOT: ${{ runner.temp }}/opl-clatter-interop
-        run: ./gradlew :core:link-protocol:test :core:link-transport:testDebugUnitTest :core:local-runtime:testDebugUnitTest :feature:companion-ui:testDebugUnitTest
-      - name: Build and check arm64 debug APKs
+        run: ./gradlew :core:link-protocol:test :core:link-transport:testDebugUnitTest :feature:companion-ui:testDebugUnitTest
+      - name: Build and check pure remote arm64 APK
         run: |
-          ./gradlew :app:assembleBaseDebug :app:assembleLocalHostDebug
+          ./gradlew :app:assembleBaseDebug
           ./scripts/android/check-apk.sh app/build/outputs/apk/base/debug/app-base-debug.apk
-          ./scripts/android/check-apk.sh app/build/outputs/apk/localHost/debug/app-localHost-debug.apk

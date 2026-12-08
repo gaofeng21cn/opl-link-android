@@ -2,9 +2,10 @@
   "schema": "opl_link_android_blueprint.v1",
   "authority_role": "local_implementation_blueprint_not_cross_repo_ssot",
   "repo": "gaofeng21cn/opl-link-android",
-  "state": "remote_companion_implementation_and_local_host_avd_qualification_in_progress",
-  "current_phase": "phase_1_remote_companion_qualification_and_phase_2_local_host_qualification",
+  "state": "pure_remote_companion_with_standalone_opl_app_split_to_one_person_lab_app",
+  "current_phase": "pure_remote_companion_v0.4",
   "upstream_ssot_refs": {
+    "standalone_android_opl_app": "https://github.com/gaofeng21cn/one-person-lab-app/tree/main/android",
     "roadmap": "https://github.com/gaofeng21cn/one-person-lab-app/blob/main/docs/product/opl-link-android-plan.md",
     "product_contract": "https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion.json",
     "wire_contract": "https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-wire.json",
@@ -54,39 +55,16 @@
   "gradle_modules": [
     ":core:link-protocol",
     ":core:link-transport",
-    ":core:local-runtime",
     ":feature:companion-ui",
     ":app"
   ],
   "build_flavors": {
     "base": {
-      "phase": "phase_1",
+      "phase": "pure_remote_companion",
       "initial_channel": "github_releases_beta_apk",
       "store_compliant_architecture": true,
       "proot_bundled": false
-    },
-    "localHost": {
-      "phase": "phase_2",
-      "initial_channel": "github_releases_sideload_apk",
-      "proot_bundled": true,
-      "release_enabled": false,
-      "runtime_implementation": "signed_runtime_import_install_start_health",
-      "upstream_contract_prerequisite": "one-person-lab-app_android_local_host_contract"
     }
-  },
-  "local_host_runtime_admission": {
-    "manifest_schema": "opl_studio_android_runtime.v1",
-    "manifest_owner_ref": "https://github.com/gaofeng21cn/opl-studio/blob/main/docs/oci-distribution.md",
-      "source_evidence": "api35_arm64_avd_signed_studio_import_install_start_health_link_bootstrap_opld_authenticated_first_run_webview_process_cleanup_and_15m_doze_recovery_pass; authenticated_codex_turn_pending",
-    "production_activation_requires": [
-      "phase_0_go_receipt",
-      "canonical_studio_release",
-      "independent_manifest_provenance_or_signature",
-      "manifest_artifact_sha256_match",
-      "verified_tar_entries_and_rootfs_symlink_bounds",
-      "qualified_localHost_avd"
-    ],
-    "co_shipped_manifest_sha256_is_release_authentication": false
   },
   "wp_1_1_implementation": {
     "qualification": "remote_host_relay_and_mobile_ui_emulator_qualified_with_live_acceptance_open"

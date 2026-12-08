@@ -1,6 +1,6 @@
 # OPL Link Android 架构蓝图
 
-本文档定义 `opl-link-android` 的模块边界、跨端协议、凭据与会话生命周期。Android 统一以 OPL Link 作为产品入口，基础形态是通用多 Harness 远程伴侣，电脑端可使用独立 OPL Link Host 或 OPL App 内置 Host。显式启用的 Android 本机节点作为同一设备列表中的独立 Host，仍需单独通过上游合同和 AVD 运行时资格；平板 Studio 是该本机节点的可选工作台入口。
+本文档定义 `opl-link-android` 的模块边界、跨端协议、凭据与会话生命周期。随着产品线正式拆分，**`OPL Link Android`（`cn.onepersonlab.opl.link`）专注作为轻快、商店合规的通用多 Harness 纯远程伴侣**；需要本机全屏运行的独立安卓版 **[One Person Lab Android](https://github.com/gaofeng21cn/one-person-lab-app/tree/main/android)**（`cn.onepersonlab.opl`）已迁入 `one-person-lab-app/android/` 维护，两者通过 `link.medopl.com` 无缝互联。
 
 跨端机器合同权威位于 `one-person-lab-app`：[`app-remote-companion.json`](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion.json)、[`app-remote-companion-wire.json`](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-wire.json)、[`app-remote-companion-internet.json`](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-internet.json) 与 [`app-remote-companion-extensions.json`](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-extensions.json)。本地蓝图清单见 [`contracts/android-blueprint.json`](../contracts/android-blueprint.json)。
 
@@ -8,23 +8,20 @@
 
 ## 1. Gradle 多模块工程蓝图
 
-工程采用 Kotlin + Gradle Kotlin DSL（`settings.gradle.kts`），严格隔离纯协议逻辑、平台传输层、可选本机容器宿主与自适应 Compose UI：
+工程采用 Kotlin + Gradle Kotlin DSL（`settings.gradle.kts`），严格隔离纯协议逻辑、平台传输层与自适应 Compose UI：
 
 ```mermaid
 flowchart TB
-    App["app (base / localHost flavors, AndroidManifest, DI, MainActivity)"]
-    UI["feature:companion-ui (Compose + M3 Adaptive, Markdown, QR, Tablet WebView)"]
-    Transport["core:link-transport (WSS, WebRTC DataChannel, Noise_IK, Keystore, Gateway)"]
-    LocalRuntime["core:local-runtime (optional localHost qualification: runtime adapter, DNS, FGS, DocumentsProvider)"]
+    App["app (base remote APK, AndroidManifest, Theme.OplLink, DI, MainActivity)"]
+    UI["feature:companion-ui (Compose + M3 Adaptive, Markdown, QR, Gateway Quota)"]
+    Transport["core:link-transport (WSS, WebRTC DataChannel, Noise_IK, Keystore, Gateway, AppUpdater)"]
     Protocol["core:link-protocol (Pure Kotlin JVM: Wire v2, Strict JSON, RTCH/DSHF, Projections)"]
 
     App --> UI
     App --> Transport
-    App -.->|"仅 localHost flavor 编译接入"| LocalRuntime
     UI --> Protocol
     UI --> Transport
     Transport --> Protocol
-    LocalRuntime --> Protocol
 ```
 
 ### 模块边界硬规则
@@ -32,18 +29,15 @@ flowchart TB
 | Gradle 模块 | 允许依赖 | 严禁依赖与职责边界 |
 | --- | --- | --- |
 | **`:core:link-protocol`** | 纯 Kotlin 标准库、加密原语抽象/纯 JVM 单元测试库 | **禁止导入任何 `android.*` 类**；保证所有 wire 解析、分片、Noise 状态机校验与 canonical 投影在本地 JVM 与 Linux CI 秒级跑通，并直接对接 [`fixtures/protocol/noise-ik.json`](../fixtures/protocol/noise-ik.json) |
-| **`:core:link-transport`** | `:core:link-protocol`、Android Keystore、`ConnectivityManager`、WSS、WebRTC DataChannel | 持有 `HostSession` 状态机、epoch 隔离、Noise 通道、ICE/TURN 调度、分段上传/下载与 Gateway HTTP 客户端；禁止包含 UI 组件 |
-| **`:core:local-runtime`** | `:core:link-protocol`、Android Service / SAF / `DocumentsProvider` / `libproot.so` | **仅接入 `localHost` flavor，绝不进入 `base` 商店合规构建**；封装 `LocalHostRuntimeAdapter`，绝不包含第二套对话模型或历史数据库 |
-| **`:feature:companion-ui`** | `:core:link-protocol`、`:core:link-transport`（只读抽象状态接口）、Jetpack Compose + M3 Adaptive | 持有 ViewModel、三态窗口自适应布局、Markdown 渲染、审批/问题面板、文件卡片、诊断页与平板受限 WebView 桥 |
-| **`:app`** | 全部目标模块（按 `base` / `localHost` flavor 组装） | 提供 `Application`、`MainActivity`（`enableEdgeToEdge`）、依赖注入根与 BuildConfig 标志 |
+| **`:core:link-transport`** | `:core:link-protocol`、Android Keystore、`ConnectivityManager`、WSS、WebRTC DataChannel | 持有 `HostSession` 状态机、epoch 隔离、Noise 通道、ICE/TURN 调度、分段上传/下载、Gateway HTTP 客户端与 APK OTA 更新器；禁止包含 UI 组件 |
+| **`:feature:companion-ui`** | `:core:link-protocol`、`:core:link-transport`、Jetpack Compose + M3 Adaptive | 持有 ViewModel、三态窗口自适应布局、Markdown 渲染、审批/问题面板、文件卡片、诊断页与账号余额卡片 |
+| **`:app`** | 全部目标模块（单一纯净 `base` 远程客户端） | 提供 `Application`、`MainActivity`（`enableEdgeToEdge` + 无 ActionBar 主题）、依赖注入根与 BuildConfig 标志 |
 
 ### 构建规格与变体
 
 - `minSdk = 29`（Android 10+）、`compileSdk = 35`、`targetSdk = 35`
-- 主 ABI：`arm64-v8a`（所有打包 `.so` 必须通过 **16KB 内存页对齐**校验）
-- Product Flavors（`distribution` 维度）：
-  - `base`：Phase 1 首发，不含 `libproot.so` 与动态二进制下载器，满足 Google Play 与主流商店合规基线；
-  - `localHost`：可选侧载资格轨道，只有本机节点合同、可信运行时 manifest、Phase 0 Go 与 AVD 资格均通过后才允许启用；当前存在该构建变体不代表本机执行器已验收。
+- 主 ABI：`arm64-v8a`（所有打包 `.so` 必须通过 **16KB 内存页对齐**校验，严禁打包 `libproot.so`/`libloader.so`）
+- 唯一 Product Flavor：`base`（`cn.onepersonlab.opl.link`、`app-base-release.apk`，完全符合 Google Play 与主流商店合规基线）。
 
 ---
 
@@ -122,44 +116,6 @@ flowchart TB
 
 ---
 
-## 4. 可选 Android 本机节点架构（`:core:local-runtime`）
+## 4. 独立版 Android OPL App 说明
 
-Android 本机节点合同由 `one-person-lab-app` 持有。本机节点默认关闭，生产启用仍要求可信分发的 `opl_studio_android_runtime.v1` manifest、匹配的产物 SHA-256、完整 Phase 0 Go 回执，以及合格的 `localHost` 构建。Studio owner 已构建 ARM64 Studio 0.1.19 运行时并以合同 pinned Ed25519 SSHSIG 身份验签。`:core:local-runtime` 的固定公钥验签、manifest/归档摘要、tar/gzip 路径及 symlink/PAX 校验均已实现，JVM 单测已扫描真实归档；API 35 ARM64 instrumentation 已覆盖有效签名接受和篡改拒绝。`RuntimeInstallStore`、`RuntimeImportActivity` 与 `AndroidLocalRuntimeManager` 接通了 SAF 导入、应用私有目录安装、启动、health、停止和卸载。2026-12-01，Android 应用已在 API 35 ARM64 AVD 导入并启动真实签名归档，Studio health、`/api/link/bootstrap`、Framework `app.state.get(profile=fast)` 和 Codex app-server 初始化通过。未登录 `account/read` 正确报告需 OpenAI 身份验证；真实 Codex 登录回合、DNS 变化、断网恢复和升级回滚仍待验证。真实归档启停、受限 `/first-run` WebView、通知 Stop、进程清理和 15 分钟 Doze 恢复已通过 AVD 验收。`:DocumentsProvider` 私有工作区、SAF 和符号链接隔离已有 API 35 AVD 覆盖。AVD 证据限定为 `emulator_qualified`，Phase 0 尚无 Go 结论。
-
-```mermaid
-flowchart LR
-    UI["Compose UI / Tablet WebView"]
-    Manager["LocalHostManager (lifecycle, health, disk quota)"]
-    Adapter["LocalHostRuntimeAdapter (interface)"]
-    PRoot["Candidate PRootRuntimeAdapter (trusted ARM64 runtime payload)"]
-    FGS["LocalHostForegroundService (onTimeout + child monitor)"]
-    DNS["LinkProperties DNS -> /etc/resolv.conf"]
-    Studio["opl-studio headless (127.0.0.1 + per-boot token)"]
-    Codex["@openai/codex app-server + opl-framework"]
-    DocProvider["OplWorkspaceDocumentsProvider (filesDir <-> SAF)"]
-
-    UI <-->|"Loopback /api/link + token"| Studio
-    UI --> Manager
-    Manager --> Adapter
-    Adapter --> PRoot
-    Manager --> FGS
-    Manager --> DNS
-    PRoot --> Studio
-    Studio <--> Codex
-    DocProvider <-->|"filesDir/workspaces"| Codex
-```
-
-### 核心设计要点
-
-1. **`LocalHostRuntimeAdapter` 抽象边界**：
-   - 定义 `install(manifest)`、`verify()`、`start(config)`、`stop()`、`health()`、`uninstall()` 标准接口；
-   - PRoot 是当前已接入并在 API 35 AVD 上启动签名 Studio 归档的本机运行时路径，尚未获准为生产默认实现。Studio health、Link bootstrap、Framework 状态读取、Codex app-server 初始化和 15 分钟 Doze 恢复已通过；Phase 0 Go 仍取决于登录后的真实 Codex 对话、联网与文件操作，以及 DNS 变化、断网恢复和升级回滚验证。
-2. **回环安全隔离**：
-   - 本机 `opl-studio` headless 必须绑定 `127.0.0.1:<ephemeral-or-guarded-port>`（严禁监听 `0.0.0.0`）；
-   - 每次拉起由客户端生成一次性 CSPRNG token 注入环境，仅允许同一 App 进程内的 `LocalHostClient` 与受控平板 WebView 携带访问，避免手机同机其他 App 越权调用本地 Codex。
-3. **DNS 与进程治理**：
-   - `LinkProperties` 监听实时将当前系统 DNS 写入 rootfs 内 `/etc/resolv.conf`，并在配置开关开启时写入 `options no-aaaa` 规避双栈 Wi-Fi `EAI_AGAIN`；
-   - `LocalHostForegroundService` 仅在本机节点处于运行或有活跃 turn 时持有前台通知，严格实现 `onTimeout()`（`Service.stopSelf()`）防止 Android 15+ 6 小时配额强杀崩溃；实时监测派生子进程水位，靠近 Android 32 子进程上限时主动限流并提醒。
-4. **POSIX 工作区与外部互通**：
-   - 工作区根目录放在 `context.filesDir/workspaces/<workspace-id>`，保证 `chmod +x`、软链接、文件锁与 `git`/`codex` 性能；
-   - 实现 `OplWorkspaceDocumentsProvider`（`android.content.action.DOCUMENTS_PROVIDER`），并配套界面级 SAF 文件/文件夹导入与交付成果导出功能。
+在安卓平板本机运行 Linux ARM64 OPL Studio + Codex + Antigravity 的能力已拆分为独立产品 **`One Person Lab Android`（`cn.onepersonlab.opl`）**，源码位于 `one-person-lab-app/android/`；它启动直入全屏 `opl-studio` WebUI，并通过 `link.medopl.com` 成为 **OPL Link Android** 可连接的一台普通在线设备。

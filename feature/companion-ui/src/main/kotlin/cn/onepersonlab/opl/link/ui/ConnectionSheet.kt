@@ -104,14 +104,12 @@ internal fun ConnectionSheet(
     account: GatewayAccount,
     paired: List<HostRef>,
     initialLink: String?,
-    localState: LocalHostRuntimeSnapshot? = null,
     initialProfile: GatewayProfile? = null,
     initialUsage: GatewayUsageSummary? = null,
     onConnected: (HostRef) -> Unit,
     onRemoved: (String) -> Unit,
     onSignOut: () -> Unit,
     dismiss: () -> Unit,
-    onSyncLocalGateway: (suspend (String, String) -> Result<Unit>)? = null,
     onAccountChanged: ((GatewayProfile?, GatewayUsageSummary?) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
@@ -122,8 +120,6 @@ internal fun ConnectionSheet(
     var verifying by remember(account) { mutableStateOf(account.verificationPending) }
     var email by remember(account) { mutableStateOf("") }
     var password by remember(account) { mutableStateOf("") }
-    var localSyncPassword by remember { mutableStateOf("") }
-    var showLocalSyncBox by remember { mutableStateOf(false) }
     var verificationCode by remember(account) { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var restored by remember(account) { mutableStateOf(false) }
@@ -183,6 +179,10 @@ internal fun ConnectionSheet(
     LaunchedEffect(initialLink) {
         if (initialLink != null) acceptInput(initialLink)
     }
+    LaunchedEffect(initialProfile, initialUsage) {
+        if (profile == null && initialProfile != null) profile = initialProfile
+        if (usage == null && initialUsage != null) usage = initialUsage
+    }
     LaunchedEffect(account) {
         try {
             val cached = withContext(Dispatchers.IO) { account.profile() }
@@ -192,6 +192,10 @@ internal fun ConnectionSheet(
                 profile = summary.first
                 usage = summary.second
                 onAccountChanged?.invoke(summary.first, summary.second)
+            }
+            if ((cached ?: profile) != null && !showPair) {
+                val discovered = withContext(Dispatchers.IO) { runCatching { account.hosts() }.getOrNull() }
+                if (discovered != null) hosts = discovered
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -205,7 +209,7 @@ internal fun ConnectionSheet(
         if (profile == null) {
             hosts = emptyList()
             usage = null
-        } else if (!showPair && hosts.isEmpty() && !busy) {
+        } else if (!showPair && !busy && (hosts.isEmpty() || usage == null)) {
             discover(silentEmpty = true)
         }
     }
@@ -330,7 +334,7 @@ internal fun ConnectionSheet(
                 if (signedIn == null) {
                     Text(if (verifying) "双重验证" else "登录 OPL Gateway 账号", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "登录后可显示账户余额用量、同步本机 OPL 节点（Codex + Antigravity），并自动发现账号下的远程电脑。",
+                        "登录后可查看账户余额与今日用量，并自动发现账号下在线的 Mac、Linux 或平板 One Person Lab 设备。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -368,19 +372,12 @@ internal fun ConnectionSheet(
                                 password = ""
                                 when (result) {
                                     is GatewayLoginResult.SignedIn -> {
-                                        val syncMessage = onSyncLocalGateway?.let { sync ->
-                                            withContext(Dispatchers.IO) { sync(submittedEmail, submittedPassword) }.fold(
-                                                onSuccess = { "已同步登录本机节点并激活 Codex / Antigravity 模型。" },
-                                                onFailure = { err -> "远程已登录；本机节点同步未完成：${err.message ?: err::class.java.simpleName}" },
-                                            )
-                                        }
                                         val summary = withContext(Dispatchers.IO) { runCatching { account.refreshAccountSummary() }.getOrNull() }
                                         val discovered = withContext(Dispatchers.IO) { runCatching { account.hosts() }.getOrDefault(emptyList()) }
                                         hosts = discovered
                                         profile = summary?.first ?: result.profile
                                         usage = summary?.second
                                         onAccountChanged?.invoke(profile, usage)
-                                        if (syncMessage != null) feedback = syncMessage
                                     }
                                     GatewayLoginResult.VerificationRequired -> verifying = true
                                 }
@@ -414,85 +411,10 @@ internal fun ConnectionSheet(
                         },
                     )
 
-                    val localHostRef = paired.firstOrNull { it.key == LinkRepository.LOCAL_HOST_KEY }
-                    val localNeedsAuth = localState?.status == LocalHostRuntimeStatus.RUNNING &&
-                        (localState.remoteStatus == "account_required" || localState.remoteReasonCode == "account_required")
-                    if (localState != null || localHostRef != null) {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(
-                                            if (localHostRef != null) "本机（平板节点 · ${localHostRef.name}）" else "本机节点",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                        )
-                                        val localDesc = when {
-                                            localState?.status != LocalHostRuntimeStatus.RUNNING -> "本机运行环境未启动"
-                                            localNeedsAuth -> "运行中 · 尚未同步 OPL 账号到本机节点（同步后即可跨设备远控及使用双模型）"
-                                            localState.remoteEnabled -> "运行中 · 远控已开启（${localState.remoteStatus ?: "online"}）"
-                                            else -> "运行中 · 仅本机回环可用"
-                                        }
-                                        Text(localDesc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                    if (localHostRef != null) {
-                                        TextButton(enabled = !busy, onClick = { onConnected(localHostRef) }) { Text("打开本机") }
-                                    }
-                                }
-                                if (localNeedsAuth && onSyncLocalGateway != null) {
-                                    if (!showLocalSyncBox) {
-                                        FilledTonalButton(enabled = !busy, onClick = { showLocalSyncBox = true }) {
-                                            Text("同步账号到本机节点")
-                                        }
-                                    } else {
-                                        OutlinedTextField(
-                                            value = localSyncPassword,
-                                            onValueChange = { localSyncPassword = it },
-                                            modifier = Modifier.fillMaxWidth(),
-                                            enabled = !busy,
-                                            singleLine = true,
-                                            label = { Text("输入「${signedIn.email}」密码以激活本机") },
-                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                                            visualTransformation = PasswordVisualTransformation(),
-                                        )
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Button(enabled = !busy && localSyncPassword.isNotEmpty(), onClick = {
-                                                val pwd = localSyncPassword
-                                                launchWork("本机节点同步账号失败，请核对密码。") {
-                                                    val res = withContext(Dispatchers.IO) { onSyncLocalGateway(signedIn.email, pwd) }
-                                                    localSyncPassword = ""
-                                                    res.fold(
-                                                        onSuccess = {
-                                                            showLocalSyncBox = false
-                                                            val discovered = withContext(Dispatchers.IO) { runCatching { account.hosts() }.getOrDefault(emptyList()) }
-                                                            hosts = discovered
-                                                            feedback = "已同步 OPL 账号到本机节点并激活模型。"
-                                                        },
-                                                        onFailure = { err ->
-                                                            feedback = err.message ?: "本机节点同步 OPL 账号失败。"
-                                                        },
-                                                    )
-                                                }
-                                            }) { Text("确认同步") }
-                                            TextButton(enabled = !busy, onClick = {
-                                                localSyncPassword = ""
-                                                showLocalSyncBox = false
-                                            }) { Text("取消") }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    Text("云端远程电脑", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text("可连接的远程设备", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     if (hosts.isEmpty()) {
                         Text(
-                            "暂未发现账号下在线的其他远程电脑。在 Mac / Linux 启动 OPL Fleet Bridge 或开启平板本机远程后，刷新即可显示。",
+                            "暂未发现账号下在线的远程设备。请在 Mac / Linux 启动 OPL Fleet Bridge，或在平板「One Person Lab」开启跨设备远控后点击刷新。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -544,9 +466,8 @@ internal fun ConnectionSheet(
                 HorizontalDivider()
                 Text("已保存的设备", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 paired.forEach { host ->
-                    val label = if (host.key == LinkRepository.LOCAL_HOST_KEY) "本机（${host.name}）" else host.name
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(label, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(host.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         TextButton(enabled = !busy, onClick = { onConnected(host) }) { Text("打开") }
                         TextButton(enabled = !busy, onClick = { remove = host }) { Text("移除") }
                     }
@@ -555,9 +476,8 @@ internal fun ConnectionSheet(
         }
     }
     remove?.let { host ->
-        val label = if (host.key == LinkRepository.LOCAL_HOST_KEY) "本机（${host.name}）" else host.name
         AlertDialog(onDismissRequest = { remove = null }, title = { Text("移除这台设备？") },
-            text = { Text("将清除本机保存的「$label」连接信息。") },
+            text = { Text("将清除本机保存的「${host.name}」连接信息。") },
             dismissButton = { TextButton(onClick = { remove = null }) { Text("取消") } },
             confirmButton = {
                 TextButton(onClick = {
@@ -602,7 +522,11 @@ private fun GatewayAccountCard(
                     Text(profile.email, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 TextButton(enabled = !busy, onClick = onRefresh) { Text("刷新") }
-                TextButton(enabled = !busy, onClick = onSignOut) { Text("退出") }
+                TextButton(
+                    enabled = !busy,
+                    onClick = onSignOut,
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
+                ) { Text("退出") }
             }
 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

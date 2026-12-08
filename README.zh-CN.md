@@ -12,8 +12,8 @@
 
 <h1 align="center">OPL Link Android</h1>
 
-<p align="center"><strong>面向 Codex、Claude Code 与 Antigravity 的通用 Android 伴侣与可选端侧 OPL Studio 节点</strong></p>
-<p align="center">接续电脑与 CLI 会话 · 手机/折叠屏/平板自适应界面 · 可选 ARM64 本机宿主 · 全程端到端加密</p>
+<p align="center"><strong>纯正轻量、全程端到端加密的 One Person Lab Android 远程伴侣</strong></p>
+<p align="center">随时随地接续桌面端 / Linux / 平板 One Person Lab 会话 · 手机/折叠屏/平板三态自适应 · 应用商店合规（无 PRoot）</p>
 
 <p align="center">
   <a href="https://github.com/gaofeng21cn/opl-link-android/releases"><img src="https://img.shields.io/github/v/release/gaofeng21cn/opl-link-android?include_prereleases&amp;label=Latest%20release" alt="最新发布版本" /></a>
@@ -32,7 +32,7 @@
   <a href="#开发者与贡献者">开发者指南</a>
 </p>
 
-OPL Link Android 将你的 **[One Person Lab](https://github.com/gaofeng21cn/one-person-lab-app)** 工作流无缝带到 Android 手机、折叠屏和平板。你可以只用轻量**远程伴侣版（`base`）**随时远控运行 **[OPL Fleet Bridge](https://github.com/gaofeng21cn/opl-fleet-bridge)** 或 **[One Person Lab App](https://github.com/gaofeng21cn/one-person-lab-app)** 的 Mac、Windows 和 Linux 主机；也可以选择**本机宿主增强版（`localHost`）**，在安卓平板本机跑起通过加密验签的 Linux ARM64 **OPL App Core**（`opl-studio` + `Codex` + `Antigravity CLI`），并通过 **`link.medopl.com`** 让其他设备反向远控这台平板上的本机节点。
+OPL Link Android 是 **[One Person Lab](https://github.com/gaofeng21cn/one-person-lab-app)** 的轻量纯远程伴侣客户端（`cn.onepersonlab.opl.link`），卸载端侧容器包袱，专注在 Android 手机、折叠屏与平板上通过 **`link.medopl.com`**（`Noise_IK` + WebRTC P2P / TURN / WSS 中继）安全远控 Mac、Linux 主机以及独立运行的平板端 **[One Person Lab Android](https://github.com/gaofeng21cn/one-person-lab-app/tree/main/android)**（`cn.onepersonlab.opl`）。
 
 <p align="center">
   <picture>
@@ -53,8 +53,8 @@ OPL Link Android 将你的 **[One Person Lab](https://github.com/gaofeng21cn/one
       R8 全量编译压缩、ART <code>speed-profile</code> 编译、尾窗分页加载、Noise 隧道 <code>gzip</code> 压缩、按需 <code>readThreadItem</code> 与加密磁盘缓存。
     </td>
     <td width="33%" valign="top">
-      <strong>脱离 USB 独立自更新</strong><br/>
-      支持校验 SHA-256 与签名证书锁定的 APK OTA 自升级，以及 Ed25519 SSHSIG 验签、带原子回滚槽的 ARM64 运行时在线更新。
+      <strong>脱离 USB 独立 OTA 自升级</strong><br/>
+      内置校验 SHA-256 与签名证书锁定的 GitHub Releases 在线自升级（支持限频降级），无需再次连接数据线。
     </td>
   </tr>
 </table>
@@ -66,8 +66,8 @@ OPL Link Android 将你的 **[One Person Lab](https://github.com/gaofeng21cn/one
 | 形态 / 版本 | 分发渠道 | 适用场景 | 核心能力说明 |
 | --- | --- | --- | --- |
 | **Cloud Web PWA** | **[`https://remote.medopl.com`](https://remote.medopl.com)**（浏览器添加到主屏幕） | 零安装即开即用，功能与云端主线实时同步 | 远程驾驶舱、WebRTC 直连/TURN/WSS 中继、浏览器端 `Noise_IK` 端到端加密 |
-| **原生远程伴侣（`base`）** | [`app-base-release.apk`](https://github.com/gaofeng21cn/opl-link-android/releases) | 专注连接电脑与 Linux 主机的手机与平板 | 轻量合规包（`targetSdk 35`、16 KiB 页对齐、无 PRoot）、Keystore 凭据隔离、Share Sheet 分享、离线草稿与内建 APK OTA |
-| **本机宿主增强版（`localHost`）** | [`app-localHost-release.apk`](https://github.com/gaofeng21cn/opl-link-android/releases) | 需要在安卓平板端侧自托管并支持远程接入 | 包含 `base` 全部能力，内置 Linux ARM64 OPL Studio 运行时（`Node.js` + `Codex` + `Antigravity CLI`）、平板 Studio 内嵌工作台、`link.medopl.com` 反向远控接入、SSHSIG 运行时在线 OTA 与原子回滚 |
+| **原生远程伴侣（`app-base-release.apk`）** | [`app-base-release.apk`](https://github.com/gaofeng21cn/opl-link-android/releases) | 手机、折叠屏与平板远程连接所有 OPL 宿主 | 轻量应用商店合规包（`targetSdk 35`、16 KiB 页对齐、无 PRoot）、Keystore 凭据隔离、OPL Gateway 余额用量展示、Share Sheet 分享与内建 APK OTA |
+| **独立安卓全屏工作台（`One Person Lab`）** | **[`one-person-lab-app/android/`](https://github.com/gaofeng21cn/one-person-lab-app/tree/main/android)** | 在安卓平板本机全屏运行完整 OPL App（`Codex` + `Antigravity`） | 独立包名 `cn.onepersonlab.opl`、启动直入全屏 WebUI、Ed25519 SSHSIG 运行时 OTA 与原子回滚，并可被 OPL Link 远控 |
 
 > iPhone / iPad 客户端与 Relay 服务请前往 [`gaofeng21cn/opl-link`](https://github.com/gaofeng21cn/opl-link)。
 
@@ -75,23 +75,22 @@ OPL Link Android 将你的 **[One Person Lab](https://github.com/gaofeng21cn/one
 
 ## 系统架构
 
-OPL Link Android 既可以作为**桌面与服务器主机的远程控制端**，也可以在 `localHost` 版下作为**独立运行的端侧 AI 宿主节点**，或两者同时工作（支持用手机或 [`remote.medopl.com`](https://remote.medopl.com) 经 `link.medopl.com` 远程操作平板本机的 OPL App Core）：
+OPL Link Android 保持纯粹的**端到端加密远程客户端**职责，通过 `Noise_IK` 隧道统一接入你的 Mac、Linux 服务器与独立运行在平板上的 **[One Person Lab Android](https://github.com/gaofeng21cn/one-person-lab-app/tree/main/android)**：
 
 ```mermaid
 flowchart LR
-    U["Android 原生端<br/>(手机 · 折叠屏 · 平板)"]
-    GW["OPL Gateway<br/>(账号设备发现 · Scoped Service Grant)"]
+    U["OPL Link Android<br/>(手机 · 折叠屏 · 平板)"]
+    GW["OPL Gateway<br/>(余额用量 · 设备发现)"]
     RELAY["OPL Link 加密路由<br/>(WebRTC P2P / TURN / WSS Relay)<br/>Noise_IK_25519_ChaChaPoly_SHA256"]
-    HOST["远程电脑宿主<br/>(OPL Fleet Bridge · OPL App)"]
-    LOCAL["安卓端侧本机宿主 (localHost)<br/>(PRoot ARM64 · OPL App Core · WebView)<br/>Codex · Antigravity CLI (agy)"]
-    OTA["GitHub Releases OTA<br/>(SHA-256 + 证书钉扎 APK<br/>与 Ed25519 SSHSIG 运行时)"]
+    HOST["电脑 / Linux 宿主<br/>(OPL Fleet Bridge · OPL App)"]
+    PAD["平板独立工作台<br/>(One Person Lab Android · cn.onepersonlab.opl)"]
+    OTA["GitHub Releases OTA<br/>(SHA-256 + 证书钉扎 APK)"]
 
     U -->|"受限授权交换"| GW
     U <-->|"端到端加密通道"| RELAY
     RELAY <-->|"DTLS / WSS 密文转发"| HOST
-    LOCAL <-->|"作为远程节点接入 link.medopl.com"| RELAY
-    U <-->|"127.0.0.1 鉴权回环直连"| LOCAL
-    OTA -.->|"独立在线升级 APK 与 Linux 运行时"| U
+    RELAY <-->|"DTLS / WSS 密文转发"| PAD
+    OTA -.->|"独立在线升级 APK"| U
 ```
 
 ---
@@ -105,17 +104,9 @@ flowchart LR
 - **移动端极速加载**：先拉最近轮次窗（`tailTurns`），上滑按 `beforeTurnId` 分页补全；Noise 回环链路启用 `gzip` 压缩，超大日志按需通过 `readThreadItem` 展开，并配合加密磁盘缓存实现秒开与 `revision` 校验刷新。
 - **正文优先与审慎审批**：原生 GFM Markdown（宽表与代码块局部横向滚动）、过程与推理默认折叠、运行中 `steer` 插话与 `interrupt` 中断、最多 5 个附件（单个 `<= 10 MiB`）；命令与文件修改审批显示完整可读 diff（`<= 64 KiB`）后方可放行，工作区产物支持校验断点下载与系统 Share Sheet 导出。
 
-### 可选端侧 OPL App Core（`localHost`）
-
-- **已验签 ARM64 运行时**：仅信任固定公钥 Ed25519 SSHSIG 签名的 `opl-studio-android` 归档，流式单遍边解压边校验 SHA-256 落盘至应用私有 POSIX 目录（`context.filesDir`）。
-- **双引擎并发就绪（`Codex` + `Antigravity CLI`）**：端侧同时托管官方 `codex app-server` 与原生 `agy`（`OPL_AGY_BIN=/opt/agy/bin/agy`），一次 OPL Gateway 登录（`POST /api/opl-runtime/gateway-account-login`）即可同时下发双后端凭据并接入 Link。
-- **本机优化与远程被控**：启动前自动同步 Android DNS 至 `/etc/resolv.conf`、自动探测 PRoot `seccomp-bpf` 加速、复用跨启动 `NODE_COMPILE_CACHE`、`NODE_OPTIONS=--max-old-space-size=1536` 与 WakeLock / 低延迟 Wi-Fi 锁，可通过 `link.medopl.com` 接收远端配对或账号直连访问。
-- **系统文件协同（`DocumentsProvider` & SAF）**：无需 root，即可在系统「文件」应用中直接读写本机工作区目录并导入/导出交付物。
-
 ### 独立 OTA 自维护链路
 
-- **应用内 APK 在线更新**：严格限制 HTTPS GitHub 白名单域名，依次核对大小、SHA-256 与硬编码维护者签名证书指纹（`PINNED_RELEASE_CERT_SHA256`）后拉起系统安装器升级。
-- **运行时在线更新与原子回滚**：在线发现并校验最新运行时归档与签名，提取失败或启动异常时自动保留并回滚至上一稳定版本槽位（`previous`）。
+- **应用内 APK 在线更新（`app-base-release.apk`）**：严格限制 HTTPS GitHub 白名单域名（并内置 `releases.atom` + `expanded_assets` 限频兜底），依次核对大小、SHA-256 与硬编码维护者签名证书指纹（`PINNED_RELEASE_CERT_SHA256`）后拉起系统安装器升级。
 
 ---
 
@@ -136,13 +127,13 @@ flowchart LR
 
 1. **安装 Android 端**：
    - **纯远控免装推荐**：直接在手机或平板 Chrome 打开 [`https://remote.medopl.com`](https://remote.medopl.com) 并「添加到主屏幕」。
-   - **原生安装包**：前往 [GitHub Releases](https://github.com/gaofeng21cn/opl-link-android/releases) 下载 [`app-base-release.apk`](https://github.com/gaofeng21cn/opl-link-android/releases/latest)（纯远程伴侣）或 [`app-localHost-release.apk`](https://github.com/gaofeng21cn/opl-link-android/releases/latest)（含本机端侧节点）以及 `SHA256SUMS.txt` 校验：
+   - **原生安装包**：前往 [GitHub Releases](https://github.com/gaofeng21cn/opl-link-android/releases) 下载 [`app-base-release.apk`](https://github.com/gaofeng21cn/opl-link-android/releases/latest) 以及 `SHA256SUMS.txt` 校验：
      ```sh
      shasum -a 256 -c SHA256SUMS.txt --ignore-missing
      ```
 2. **准备宿主**：
    - **连接电脑**：在 Mac / Linux 启动 **[OPL Fleet Bridge](https://github.com/gaofeng21cn/opl-fleet-bridge)** 或 **[One Person Lab App](https://github.com/gaofeng21cn/one-person-lab-app)**。
-   - **启用平板本机节点（`localHost`）**：在「本机工作台」卡片中在线检查并安装已验签运行时，点击「启动本机节点」，并在内嵌工作台中登录 OPL Gateway 账号（同时开启 Link 远程访问）。
+   - **连接安卓平板端 OPL App**：在平板上运行独立的 **[One Person Lab Android](https://github.com/gaofeng21cn/one-person-lab-app/tree/main/android)** 并开启跨设备远控。
 3. **随时无线自更新**：
    - 后续直接在应用内点击「更新」及「在线更新运行时」即可全自动验证并升级，无需再次连接数据线。
 
@@ -167,7 +158,7 @@ flowchart LR
 ### 工具链与工程基线
 
 - **环境要求**：JDK 21、Android SDK（`compileSdk = 35`、`targetSdk = 35`、`minSdk = 29`、主 ABI `arm64-v8a`，全部 `.so` 满足 **16 KiB ELF 页对齐**）、Node.js 22+/24+。
-- **模块拓扑**：`:app`（`base` 与 `localHost` 双风味）、`:core:link-protocol`（纯 JVM，零 `android.*` 依赖）、`:core:link-transport`（`Noise_IK`、WebRTC `DataChannel`、`AppUpdater`）、`:core:local-runtime`（仅 `localHost` 接入 — PRoot、SSHSIG 验签、`RuntimeOnlineUpdater`）、`:feature:companion-ui`（Compose Material 3 Adaptive）。
+- **模块拓扑**：`:app`（唯一纯净 `base` 远程客户端）、`:core:link-protocol`（纯 JVM，零 `android.*` 依赖）、`:core:link-transport`（`Noise_IK`、WebRTC `DataChannel`、`AppUpdater`）、`:feature:companion-ui`（Compose Material 3 Adaptive）。
 - **图标生成**：启动图标与官方 OPL Link iOS Liquid Glass 图标同源，由 [`scripts/android/sync-launcher-icon.sh`](scripts/android/sync-launcher-icon.sh) 生成自适应前景/背景与传统圆角/圆形位图。
 
 ### 本地校验
@@ -180,12 +171,12 @@ export ANDROID_HOME=/path/to/android-sdk
 npm test
 
 # 2. 运行全部单元测试套件
-./gradlew :core:link-protocol:test :core:link-transport:testDebugUnitTest :core:local-runtime:testDebugUnitTest :feature:companion-ui:testDebugUnitTest
+./gradlew :core:link-protocol:test :core:link-transport:testDebugUnitTest :feature:companion-ui:testDebugUnitTest
 
-# 3. 编译双风味代码
-./gradlew :app:compileBaseDebugKotlin :app:compileLocalHostDebugKotlin
+# 3. 编译纯远程 Debug APK
+./gradlew :app:assembleBaseDebug
 
-# 4. 打包 Release APK 并执行 16 KiB ELF/ZIP 对齐校验
+# 4. 打包 Release APK 并执行零 PRoot 与 16 KiB ELF/ZIP 对齐校验
 ./scripts/android/build-release.sh
 ```
 

@@ -1,19 +1,11 @@
-# LocalHost flavor reflection entry and Android runtime components
--keep class cn.onepersonlab.opl.link.LocalRuntimeManagerAdapter {
-    public <init>(android.content.Context, cn.onepersonlab.opl.link.transport.LinkRepository);
-}
--keep class cn.onepersonlab.opl.link.LocalRuntimeForegroundService { *; }
--keep class cn.onepersonlab.opl.link.runtime.WorkspaceActivity { *; }
--keep class cn.onepersonlab.opl.link.runtime.RuntimeImportActivity { *; }
--keep class cn.onepersonlab.opl.link.runtime.WorkspaceDocumentsProvider { *; }
-
-# Keep Android WebView JavaScript/reflection callbacks & OS reflection
--keepclassmembers class cn.onepersonlab.opl.link.runtime.AndroidRuntimeArtifactVerifier { *; }
--keep class android.system.Os { *; }
-
-# Native WebRTC JNI callbacks
+# Native WebRTC + jni_zero JNI callbacks (webrtc-sdk 150 AAR ships no consumer rules)
 -keep class org.webrtc.** { *; }
+-keep class org.jni_zero.** { *; }
+-keepclasseswithmembers class * {
+    @org.jni_zero.CalledByNative <methods>;
+}
 -dontwarn org.webrtc.**
+-dontwarn org.jni_zero.**
 
 # BouncyCastle Ed25519 / X25519 / ChaCha20Poly1305
 -keep class org.bouncycastle.crypto.** { *; }

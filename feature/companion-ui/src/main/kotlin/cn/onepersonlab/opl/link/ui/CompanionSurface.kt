@@ -1,8 +1,6 @@
 package cn.onepersonlab.opl.link.ui
 
 import android.content.Intent
-import android.net.Uri
-import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -24,15 +22,10 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.window.core.layout.WindowWidthSizeClass
 import cn.onepersonlab.opl.link.protocol.CanonicalDirectory
 import cn.onepersonlab.opl.link.protocol.CanonicalThread
@@ -63,18 +56,6 @@ private val AccentDark = androidx.compose.ui.graphics.Color(0xFFA2BAF2)
 private val AmberLight = androidx.compose.ui.graphics.Color(0xFF946013)
 private val AmberDark = androidx.compose.ui.graphics.Color(0xFFE7B768)
 
-private val HostRef.isLocalHost: Boolean get() = key == LinkRepository.LOCAL_HOST_KEY
-private val HostRef.displayTitle: String get() = if (isLocalHost) "本机" else name
-private val HostRef.displaySubtitle: String get() = if (isLocalHost) "本机（平板节点 · $name）" else name
-
-private fun humanRemoteStatus(status: String?, reasonCode: String?, enabled: Boolean): String = when {
-    !enabled -> "仅本机可用"
-    status == "account_required" || reasonCode == "account_required" -> "等待同步 OPL 账号"
-    status in setOf("connected", "online", "ready") -> "远控在线 · 跨设备可达"
-    status in setOf("connecting", "reconnecting") -> "正在连接中继…"
-    else -> "远程已开启"
-}
-
 internal fun formatQuotaAmount(amount: Double?, currency: String = "USD"): String {
     if (amount == null) return "--"
     val symbol = if (currency.equals("CNY", ignoreCase = true) || currency.equals("RMB", ignoreCase = true)) "¥" else "$"
@@ -103,7 +84,6 @@ fun AppRoot(
     onPairLinkConsumed: () -> Unit,
     shareIntent: Intent? = null,
     onShareIntentConsumed: () -> Unit = {},
-    localRuntimeManager: LocalHostRuntimeManager? = null,
     appUpdater: AppUpdater? = null,
 ) {
     val context = LocalContext.current
@@ -118,9 +98,7 @@ fun AppRoot(
     var updateBusy by remember(appUpdater) { mutableStateOf(false) }
     var updateProgress by remember(appUpdater) { mutableStateOf<Float?>(null) }
     var pendingShare by remember { mutableStateOf<Intent?>(null) }
-    var codexSetupDialogOpen by remember { mutableStateOf(false) }
     val widthClass = currentWindowAdaptiveInfo().windowSizeClass.windowWidthSizeClass
-    val localState = localRuntimeManager?.state?.collectAsState()?.value
     var gatewayProfile by remember(repository) { mutableStateOf(repository.account.profile()) }
     var gatewayUsage by remember(repository) { mutableStateOf<GatewayUsageSummary?>(null) }
     val refreshAccountSummary: () -> Unit = {
@@ -135,25 +113,14 @@ fun AppRoot(
             }
         }
     }
-    val canOpenWorkbench = widthClass == WindowWidthSizeClass.EXPANDED &&
-        model.selectedHost?.key == LinkRepository.LOCAL_HOST_KEY &&
-        localState?.status == LocalHostRuntimeStatus.RUNNING
-    var workbenchOpen by remember(localRuntimeManager) { mutableStateOf(false) }
-    var workbenchOnboarding by remember(localRuntimeManager) { mutableStateOf(false) }
-    var requestedWorkbenchOnboarding by remember(localRuntimeManager) { mutableStateOf(false) }
-    var localRuntimeWasRunning by remember(localRuntimeManager) {
-        mutableStateOf(localState?.status == LocalHostRuntimeStatus.RUNNING)
-    }
     val currentStatus by rememberUpdatedState(model.status)
 
     LaunchedEffect(repository) {
         refreshAccountSummary()
     }
-    LaunchedEffect(model.pairedHosts, localState?.status) {
+    LaunchedEffect(model.pairedHosts) {
         if (model.selectedHost == null && model.pairedHosts.isNotEmpty()) {
-            val targetHost = model.pairedHosts.firstOrNull { it.key == LinkRepository.LOCAL_HOST_KEY }
-                ?: model.pairedHosts.first()
-            model.selectHost(targetHost)
+            model.selectHost(model.pairedHosts.first())
         }
     }
 
@@ -177,58 +144,27 @@ fun AppRoot(
             model.dismissStatus()
         }
     }
-    LaunchedEffect(canOpenWorkbench, requestedWorkbenchOnboarding) {
-        if (canOpenWorkbench && requestedWorkbenchOnboarding) {
-            workbenchOnboarding = true
-            workbenchOpen = true
-            requestedWorkbenchOnboarding = false
-        } else if (!canOpenWorkbench) {
-            workbenchOpen = false
-            workbenchOnboarding = false
-        }
-    }
-    LaunchedEffect(localState?.status) {
-        if (localState?.status != LocalHostRuntimeStatus.RUNNING) codexSetupDialogOpen = false
-        val running = localState?.status == LocalHostRuntimeStatus.RUNNING
-        if (localRuntimeWasRunning && !running && model.selectedHost?.key == LinkRepository.LOCAL_HOST_KEY) {
-            model.localHostStopped()
-            model.refreshPairedHosts()
-        }
-        localRuntimeWasRunning = running
-    }
-
-    val openCodexSetup: () -> Unit = {
-        if (widthClass == WindowWidthSizeClass.EXPANDED) {
-            requestedWorkbenchOnboarding = true
-            model.pairedHosts.firstOrNull { it.key == LinkRepository.LOCAL_HOST_KEY }?.let(model::selectHost)
-        } else {
-            codexSetupDialogOpen = true
-        }
-        Unit
-    }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
-                    Column {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("OPL Link", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            model.selectedHost?.let { host ->
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant,
-                                ) {
-                                    Text(
-                                        host.displaySubtitle,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("OPL Link", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        model.selectedHost?.let { host ->
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                            ) {
+                                Text(
+                                    host.name,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
                     }
@@ -241,18 +177,8 @@ fun AppRoot(
                     }
                 },
                 actions = {
-                    if (canOpenWorkbench) {
-                        FilledTonalButton(
-                            onClick = { workbenchOpen = !workbenchOpen },
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            modifier = Modifier.padding(end = 6.dp),
-                        ) {
-                            Text(if (workbenchOpen) "返回对话" else "完整工作台", maxLines = 1)
-                        }
-                    }
-                    model.selectedHost?.let { host ->
+                    model.selectedHost?.let {
                         ConnectionStatusCapsule(
-                            host = host,
                             connected = model.connection != null,
                             loading = model.loading,
                             evidence = model.transportEvidence,
@@ -320,10 +246,10 @@ fun AppRoot(
                             onShareIntentConsumed()
                         },
                         modifier = Modifier.fillMaxSize(),
-                        modelRefreshKey = Triple(localState?.remoteStatus, gatewayProfile?.id, model.harnesses.size),
+                        modelRefreshKey = Pair(gatewayProfile?.id, model.harnesses.size),
                     )
                 } else DirectoryPane(
-                    model, model::newConversation, localRuntimeManager, openCodexSetup,
+                    model, model::newConversation,
                     { showConnections = true }, Modifier.fillMaxSize(),
                 )
             } else {
@@ -337,17 +263,10 @@ fun AppRoot(
                         onOpenAccount = { showConnections = true },
                         narrow = narrow,
                     )
-                    if (canOpenWorkbench && workbenchOpen) {
-                        localRuntimeManager?.Workbench({
-                            workbenchOpen = false
-                            workbenchOnboarding = false
-                        }, onboarding = workbenchOnboarding)
-                    } else if (expanded) {
+                    if (expanded) {
                         DirectoryPane(
                             model,
                             model::newConversation,
-                            localRuntimeManager,
-                            openCodexSetup,
                             { showConnections = true },
                             Modifier.width(340.dp).fillMaxHeight(),
                         )
@@ -361,11 +280,11 @@ fun AppRoot(
                                 onShareIntentConsumed()
                             },
                             modifier = Modifier.weight(1f).fillMaxHeight(),
-                            modelRefreshKey = Triple(localState?.remoteStatus, gatewayProfile?.id, model.harnesses.size),
+                            modelRefreshKey = Pair(gatewayProfile?.id, model.harnesses.size),
                         )
                     } else if (selected == null || target?.thread == null) {
                         DirectoryPane(
-                            model, model::newConversation, localRuntimeManager, openCodexSetup,
+                            model, model::newConversation,
                             { showConnections = true }, Modifier.fillMaxSize(),
                         )
                     } else {
@@ -380,47 +299,7 @@ fun AppRoot(
                                 onShareIntentConsumed()
                             },
                             modifier = Modifier.weight(1f).fillMaxHeight(),
-                            modelRefreshKey = Triple(localState?.remoteStatus, gatewayProfile?.id, model.harnesses.size),
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    if (codexSetupDialogOpen && localRuntimeManager != null) {
-        var stoppingRuntime by remember(localRuntimeManager) { mutableStateOf(false) }
-        Dialog(
-            onDismissRequest = { codexSetupDialogOpen = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false),
-        ) {
-            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-                Column(Modifier.fillMaxSize()) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Codex 首次配置", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                        if (localState?.status == LocalHostRuntimeStatus.RUNNING) {
-                            TextButton(enabled = !stoppingRuntime, onClick = {
-                                stoppingRuntime = true
-                                scope.launch {
-                                    try {
-                                        model.localHostStopped()
-                                        localRuntimeManager.stop()
-                                        model.refreshPairedHosts()
-                                    } finally {
-                                        stoppingRuntime = false
-                                    }
-                                }
-                            }) { Text(if (stoppingRuntime) "正在停止" else "停止本机节点") }
-                        }
-                        TextButton(onClick = { codexSetupDialogOpen = false }) { Text("关闭") }
-                    }
-                    Box(Modifier.weight(1f).fillMaxWidth()) {
-                        localRuntimeManager.Workbench(
-                            onClose = { codexSetupDialogOpen = false },
-                            onboarding = true,
+                            modelRefreshKey = Pair(gatewayProfile?.id, model.harnesses.size),
                         )
                     }
                 }
@@ -434,7 +313,6 @@ fun AppRoot(
             account = repository.account,
             paired = model.pairedHosts,
             initialLink = firstLink,
-            localState = localState,
             initialProfile = gatewayProfile,
             initialUsage = gatewayUsage,
             onConnected = {
@@ -453,13 +331,6 @@ fun AppRoot(
                 showConnections = false
                 if (firstLink != null) { firstLink = null; onPairLinkConsumed() }
             },
-            onSyncLocalGateway = if (localRuntimeManager != null && localState?.status == LocalHostRuntimeStatus.RUNNING) {
-                { email, password ->
-                    val res = localRuntimeManager.loginGatewayAccount(email, password)
-                    if (res.isSuccess) model.refresh()
-                    res
-                }
-            } else null,
             onAccountChanged = { updatedProfile, updatedUsage ->
                 if (updatedProfile != null) {
                     gatewayProfile = updatedProfile
@@ -563,8 +434,9 @@ private fun AppUpdateDialog(
                     Text("${(progress * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
                 }
                 if (release != null) {
+                    val sizeLabel = if (release.sizeBytes > 0L) "（${release.sizeBytes / (1024 * 1024)} MB）" else ""
                     Text(
-                        "包名资产：${release.assetName}（${release.sizeBytes / (1024 * 1024)} MB）",
+                        "包名资产：${release.assetName}$sizeLabel",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -597,23 +469,22 @@ private fun AppUpdateDialog(
 
 @Composable
 private fun ConnectionStatusCapsule(
-    host: HostRef,
     connected: Boolean,
     loading: Boolean,
     evidence: RemoteTransportEvidence?,
     onClick: () -> Unit,
 ) {
-    val label = transportBadgeLabel(host, connected, loading, evidence)
+    val label = transportBadgeLabel(connected, loading, evidence)
     val containerColor = when {
         !connected -> MaterialTheme.colorScheme.surfaceVariant
-        evidence?.selectedTransport in setOf(TransportPath.lan, TransportPath.p2p) ||
-            host.key == LinkRepository.LOCAL_HOST_KEY -> MaterialTheme.colorScheme.primaryContainer
+        evidence?.selectedTransport in setOf(TransportPath.lan, TransportPath.p2p) ->
+            MaterialTheme.colorScheme.primaryContainer
         else -> MaterialTheme.colorScheme.secondaryContainer
     }
     val contentColor = when {
         !connected -> MaterialTheme.colorScheme.onSurfaceVariant
-        evidence?.selectedTransport in setOf(TransportPath.lan, TransportPath.p2p) ||
-            host.key == LinkRepository.LOCAL_HOST_KEY -> MaterialTheme.colorScheme.onPrimaryContainer
+        evidence?.selectedTransport in setOf(TransportPath.lan, TransportPath.p2p) ->
+            MaterialTheme.colorScheme.onPrimaryContainer
         else -> MaterialTheme.colorScheme.onSecondaryContainer
     }
     Surface(
@@ -640,53 +511,44 @@ private fun ConnectionDiagnosticsDialog(
     onReconnect: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val isLocal = host.key == LinkRepository.LOCAL_HOST_KEY
-    val pathText = transportBadgeLabel(host, connected, loading, evidence)
+    val pathText = transportBadgeLabel(connected, loading, evidence)
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("连接诊断 · ${host.displayTitle}") },
+        title = { Text("连接诊断 · ${host.name}") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("当前路径：$pathText", style = MaterialTheme.typography.bodyMedium)
-                if (isLocal) {
+                Text(
+                    "端到端加密：Noise_IK_25519_ChaChaPoly_SHA256（中继仅转发密文）",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                evidence?.let {
                     Text(
-                        "通过本机回环（127.0.0.1）直连已验签的 OPL Studio 运行时，仅在设备本地通信。",
+                        "本次会话流量：发送 ${formatByteCount(it.bytesSent)} · 接收 ${formatByteCount(it.bytesReceived)}",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    val local = it.localCandidateType
+                    val remote = it.remoteCandidateType
+                    if (local != null && remote != null) {
+                        Text(
+                            "ICE 候选类型：本地 ${local.name} / 电脑 ${remote.name}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                } ?: if (connected) {
+                    Text(
+                        "正在采样实时传输路径与加密流量…",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 } else {
                     Text(
-                        "端到端加密：Noise_IK_25519_ChaChaPoly_SHA256（中继仅转发密文）",
+                        "当前未连接电脑。可点击「重新连接」或确认目标主机上的 OPL Link 状态。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    evidence?.let {
-                        Text(
-                            "本次会话流量：发送 ${formatByteCount(it.bytesSent)} · 接收 ${formatByteCount(it.bytesReceived)}",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        val local = it.localCandidateType
-                        val remote = it.remoteCandidateType
-                        if (local != null && remote != null) {
-                            Text(
-                                "ICE 候选类型：本地 ${local.name} / 电脑 ${remote.name}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    } ?: if (connected) {
-                        Text(
-                            "正在采样实时传输路径与加密流量…",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    } else {
-                        Text(
-                            "当前未连接电脑。可点击「重新连接」或确认电脑端的 OPL Link 状态。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
                 }
             }
         },
@@ -700,12 +562,10 @@ private fun ConnectionDiagnosticsDialog(
 }
 
 private fun transportBadgeLabel(
-    host: HostRef,
     connected: Boolean,
     loading: Boolean,
     evidence: RemoteTransportEvidence?,
 ): String {
-    if (host.key == LinkRepository.LOCAL_HOST_KEY) return if (connected) "本机回环" else if (loading) "启动中" else "未启动"
     if (!connected) return if (loading) "连接中" else "未连接"
     return when (evidence?.selectedTransport) {
         TransportPath.lan -> "局域网直连"
@@ -772,26 +632,6 @@ private fun AccountTopActionPill(
 }
 
 @Composable
-private fun LocalTabletGlyph(color: androidx.compose.ui.graphics.Color, modifier: Modifier = Modifier.size(20.dp)) {
-    Canvas(modifier) {
-        val stroke = 2.dp.toPx()
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(size.width * 0.10f, size.height * 0.16f),
-            size = Size(size.width * 0.80f, size.height * 0.68f),
-            cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
-            style = Stroke(width = stroke),
-        )
-        drawLine(
-            color = color,
-            start = Offset(size.width * 0.36f, size.height * 0.72f),
-            end = Offset(size.width * 0.64f, size.height * 0.72f),
-            strokeWidth = stroke,
-        )
-    }
-}
-
-@Composable
 private fun DesktopMonitorGlyph(color: androidx.compose.ui.graphics.Color, modifier: Modifier = Modifier.size(20.dp)) {
     Canvas(modifier) {
         val stroke = 2.dp.toPx()
@@ -846,11 +686,11 @@ private fun HostRail(
                         onClick = { onSelect(host) },
                         icon = {
                             val tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                            if (host.isLocalHost) LocalTabletGlyph(tint) else DesktopMonitorGlyph(tint)
+                            DesktopMonitorGlyph(tint)
                         },
                         label = {
                             Text(
-                                host.displayTitle,
+                                host.name,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -894,15 +734,13 @@ private fun HostRail(
 private fun DirectoryPane(
     model: CompanionModel,
     onNew: (Harness) -> Unit,
-    localRuntimeManager: LocalHostRuntimeManager?,
-    openCodexSetup: () -> Unit,
     openConnections: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier.padding(horizontal = 16.dp)) {
-        HostAndHarnessSelector(model, onNew, localRuntimeManager, openCodexSetup, openConnections)
+        HostAndHarnessSelector(model, onNew)
         if (model.selectedHost == null) EmptyState(
-            "连接一台电脑", "这里会显示电脑或本机节点上的 Codex、Claude Code、Antigravity 和 DeepSeek Harness 会话。", "连接电脑", openConnections,
+            "连接一台电脑", "这里会显示远端 Mac、Linux 或平板 One Person Lab 上的 Codex、Claude Code、Antigravity 与 DeepSeek 会话。", "连接设备", openConnections,
         ) else ThreadListPane(model, Modifier.weight(1f).fillMaxWidth())
     }
 }
@@ -911,14 +749,9 @@ private fun DirectoryPane(
 private fun HostAndHarnessSelector(
     model: CompanionModel,
     onNew: (Harness) -> Unit,
-    localRuntimeManager: LocalHostRuntimeManager?,
-    openCodexSetup: () -> Unit,
-    openConnections: () -> Unit,
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val host = model.selectedHost
-    val title = model.selectedHost?.displayTitle ?: "设备与会话"
+    val title = host?.name ?: "设备与会话"
     Column(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
@@ -934,22 +767,10 @@ private fun HostAndHarnessSelector(
         if (model.pairedHosts.size > 1 || (host == null && model.pairedHosts.isNotEmpty())) {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 model.pairedHosts.forEach { ref ->
-                    FilterChip(host?.key == ref.key, { model.selectHost(ref) }, label = { Text(ref.displayTitle) })
+                    FilterChip(host?.key == ref.key, { model.selectHost(ref) }, label = { Text(ref.name) })
                 }
             }
         }
-        val localWorkspace = remember(context) {
-            runCatching {
-                context.packageManager.resolveActivity(
-                    Intent().setClassName(context, "cn.onepersonlab.opl.link.runtime.WorkspaceActivity"),
-                    android.content.pm.PackageManager.MATCH_DEFAULT_ONLY,
-                ) != null
-            }.getOrDefault(false)
-        }
-        if (localWorkspace) OutlinedButton(onClick = {
-            context.startActivity(Intent().setClassName(context, "cn.onepersonlab.opl.link.runtime.WorkspaceActivity"))
-        }) { Text("本机工作区") }
-        localRuntimeManager?.let { LocalRuntimeCard(it, scope, model, openCodexSetup, openConnections) }
         if (host == null) return@Column
         if (model.harnesses.isEmpty() && model.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         val entries = remember(model.harnesses) { unifiedHarnesses(model.harnesses) }
@@ -991,192 +812,6 @@ private fun HostAndHarnessSelector(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun LocalRuntimeCard(
-    manager: LocalHostRuntimeManager,
-    scope: kotlinx.coroutines.CoroutineScope,
-    model: CompanionModel,
-    openCodexSetup: () -> Unit,
-    openConnections: () -> Unit,
-) {
-    val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
-    val snapshot by manager.state.collectAsState()
-    var busy by remember(manager) { mutableStateOf(false) }
-    var expanded by remember(manager) { mutableStateOf(snapshot.status != LocalHostRuntimeStatus.RUNNING) }
-    var pairingInfo by remember(manager) { mutableStateOf<Pair<String, String>?>(null) }
-
-    LaunchedEffect(manager) { manager.refresh() }
-    LaunchedEffect(snapshot.status) {
-        if (snapshot.status != LocalHostRuntimeStatus.RUNNING) expanded = true
-    }
-
-    Card(
-        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
-    ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(
-                Modifier.fillMaxWidth().clickable { expanded = !expanded },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                LocalTabletGlyph(MaterialTheme.colorScheme.primary, Modifier.size(18.dp))
-                Text("本机节点 · OPL App Core", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (snapshot.status == LocalHostRuntimeStatus.RUNNING) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else MaterialTheme.colorScheme.surfaceVariant,
-                ) {
-                    Text(
-                        snapshot.status.label,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (snapshot.status == LocalHostRuntimeStatus.RUNNING) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            val summaryParts = buildList {
-                snapshot.version?.let { add("v$it") }
-                if (snapshot.seccompAccelerated == true) add("seccomp 加速")
-                if (snapshot.status == LocalHostRuntimeStatus.RUNNING) {
-                    add(humanRemoteStatus(snapshot.remoteStatus, snapshot.remoteReasonCode, snapshot.remoteEnabled))
-                }
-            }
-            if (summaryParts.isNotEmpty()) {
-                Text(summaryParts.joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            val needsLocalAccount = snapshot.status == LocalHostRuntimeStatus.RUNNING &&
-                (snapshot.remoteStatus == "account_required" || snapshot.remoteReasonCode == "account_required")
-            if (expanded) {
-                Text(snapshot.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                snapshot.updateProgress?.let { progress ->
-                    LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-                }
-                snapshot.updateMessage?.let { msg ->
-                    Text(msg, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                }
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (snapshot.status == LocalHostRuntimeStatus.NOT_INSTALLED || snapshot.status == LocalHostRuntimeStatus.FAILED) {
-                        Button(enabled = !busy, onClick = {
-                            busy = true
-                            scope.launch {
-                                try { manager.installOnlineRuntime() } finally { busy = false }
-                            }
-                        }) { Text("在线安装运行时") }
-                        OutlinedButton(enabled = !busy, onClick = {
-                            context.startActivity(Intent().setClassName(context, "cn.onepersonlab.opl.link.runtime.RuntimeImportActivity"))
-                        }) { Text("本地导入") }
-                    }
-                    if (snapshot.status == LocalHostRuntimeStatus.RUNNING) {
-                        if (needsLocalAccount) {
-                            Button(enabled = !busy, onClick = openConnections) { Text("同步 OPL 账号到本机") }
-                        }
-                        OutlinedButton(enabled = !busy, onClick = openCodexSetup) { Text("配置工作台") }
-                        OutlinedButton(enabled = !busy, onClick = {
-                            busy = true
-                            scope.launch {
-                                try { manager.setRemoteAccess(!snapshot.remoteEnabled) } finally { busy = false }
-                            }
-                        }) { Text(if (snapshot.remoteEnabled) "关闭远程接入" else "开启远程接入") }
-                        OutlinedButton(enabled = !busy, onClick = {
-                            busy = true
-                            scope.launch {
-                                try {
-                                    pairingInfo = manager.createRemotePairing()
-                                } finally { busy = false }
-                            }
-                        }) { Text("生成远程配对码") }
-                        OutlinedButton(enabled = !busy, onClick = {
-                            busy = true
-                            scope.launch {
-                                try {
-                                    model.localHostStopped()
-                                    manager.stop()
-                                    model.refreshPairedHosts()
-                                } finally { busy = false }
-                            }
-                        }) { Text("停止") }
-                    } else if (snapshot.canStart) {
-                        Button(enabled = !busy, onClick = {
-                            busy = true
-                            scope.launch {
-                                try {
-                                    manager.start()
-                                    model.refreshPairedHosts()
-                                } finally { busy = false }
-                            }
-                        }) { Text("启动本机节点") }
-                    }
-                    if (snapshot.status != LocalHostRuntimeStatus.NOT_INSTALLED) {
-                        OutlinedButton(enabled = !busy, onClick = {
-                            busy = true
-                            scope.launch {
-                                try {
-                                    if (snapshot.availableVersion != null) manager.installOnlineRuntime()
-                                    else manager.checkRuntimeUpdate()
-                                } finally { busy = false }
-                            }
-                        }) { Text(snapshot.availableVersion?.let { "升级 v$it" } ?: "检查内核更新") }
-                    }
-                    if (snapshot.previousVersion != null) {
-                        TextButton(enabled = !busy, onClick = {
-                            busy = true
-                            scope.launch {
-                                try { manager.rollbackRuntime() } finally { busy = false }
-                            }
-                        }) { Text("回滚 v${snapshot.previousVersion}") }
-                    }
-                    OutlinedButton(enabled = !busy, onClick = {
-                        busy = true
-                        scope.launch {
-                            try { manager.refresh() } finally { busy = false }
-                        }
-                    }) { Text("重新检查") }
-                    TextButton(onClick = {
-                        runCatching {
-                            context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-                        }
-                    }) { Text("后台白名单") }
-                }
-            }
-        }
-    }
-
-    pairingInfo?.let { (link, fingerprint) ->
-        AlertDialog(
-            onDismissRequest = { pairingInfo = null },
-            title = { Text("本机节点远程配对码（120 秒有效）") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (fingerprint.isNotBlank()) {
-                        Text("主机指纹：$fingerprint", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.titleMedium)
-                    }
-                    Text(
-                        "在 Mac / iOS 版 OPL Link 或 remote.medopl.com 粘贴以下配对链接即可加密直连本平板上的 OPL App Core：",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    Text(link, style = MaterialTheme.typography.labelSmall, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    clipboard.setText(AnnotatedString(link))
-                    pairingInfo = null
-                }) { Text("复制配对链接") }
-            },
-            dismissButton = {
-                TextButton(onClick = { pairingInfo = null }) { Text("关闭") }
-            },
-        )
     }
 }
 

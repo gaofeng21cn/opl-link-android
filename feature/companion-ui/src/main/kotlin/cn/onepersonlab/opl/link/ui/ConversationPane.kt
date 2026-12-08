@@ -12,7 +12,6 @@ import cn.onepersonlab.opl.link.protocol.Harness
 import cn.onepersonlab.opl.link.protocol.JsonValue
 import cn.onepersonlab.opl.link.protocol.LinkInvokeMethod
 import cn.onepersonlab.opl.link.transport.HostConnection
-import cn.onepersonlab.opl.link.transport.LinkRepository
 
 @Composable
 internal fun ConversationPane(
@@ -33,7 +32,7 @@ internal fun ConversationPane(
     var archive by remember(owner, thread?.canonicalThreadId) { mutableStateOf(false) }
     var renameValue by remember(owner, thread?.canonicalThreadId) { mutableStateOf(thread?.title.orEmpty()) }
 
-    val hostTitle = if (target?.host == LinkRepository.LOCAL_HOST_KEY) "本机" else connection?.capabilities?.name
+    val hostTitle = connection?.capabilities?.name
     val shareTarget = listOfNotNull(
         hostTitle,
         harness?.name,
@@ -386,7 +385,7 @@ private fun EmptySelection(hostTitle: String?, modifier: Modifier = Modifier) {
                 )
                 Text(
                     if (hostTitle != null) "可从左侧会话列表打开历史任务，或点击「新对话」直接选择 Codex 或 Antigravity 模型发起任务。"
-                    else "启动本机节点即可在平板本地运行 OPL App Core，或点击右上角账号栏连接你的电脑。",
+                    else "点击右上角登录后，即可通过端到端加密通道连接你的电脑或 Android 平板上的 One Person Lab。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

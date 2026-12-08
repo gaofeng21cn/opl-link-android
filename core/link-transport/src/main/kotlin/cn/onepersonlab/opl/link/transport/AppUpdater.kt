@@ -77,7 +77,7 @@ internal data class SemVer(
 }
 
 /**
- * Self-contained APK OTA updater for GitHub Releases (`base` and `localHost` flavors).
+ * Self-contained APK OTA updater for GitHub Releases (`base` remote companion APK).
  * Enforces an HTTPS-only GitHub host allowlist, optional SHA-256 verification, and
  * strict signing-certificate pinning before handing off to Android's package installer.
  */
@@ -442,8 +442,8 @@ class AppUpdater internal constructor(
             "release-assets.githubusercontent.com",
         )
 
-        internal fun expectedAssetName(flavor: String): String =
-            if (flavor == "localHost") "app-localHost-release.apk" else "app-base-release.apk"
+        internal fun expectedAssetName(@Suppress("UNUSED_PARAMETER") flavor: String): String =
+            "app-base-release.apk"
 
         private fun formatVersion(semVer: SemVer): String =
             "${semVer.major}.${semVer.minor}.${semVer.patch}" +

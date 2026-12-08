@@ -23,7 +23,7 @@
 export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
 python3 scripts/android/create-avds.py
-./gradlew :app:assembleBaseDebug :app:assembleLocalHostDebug
+./gradlew :app:assembleBaseDebug
 scripts/android/check-apk.sh app/build/outputs/apk/base/debug/app-base-debug.apk
 scripts/android/avd-smoke.sh emulator-5554 app/build/outputs/apk/base/debug/app-base-debug.apk
 scripts/android/avd-smoke.sh emulator-5556 app/build/outputs/apk/base/debug/app-base-debug.apk
@@ -41,7 +41,7 @@ adb -s emulator-5556 shell wm size reset       # 恢复原始 Expanded 分辨率
 
 ### 首发灰度前的签名门禁
 
-Release APK 只由维护者本机通过 `scripts/android/build-release.sh` 签名构建。该脚本从 macOS Keychain 读取密码，使用本机保管的 JKS，并锁定首发发布证书指纹 `06656ff9f6f32d4e42670b3128391a8f6d5d350057ad816e049114b41923e814`。签名私钥及其恢复副本不上传 GitHub；CI 继续运行仓库源校验、协议测试和 `base` / `localHost` debug APK 构建，不持有发布密钥。
+Release APK 只由维护者本机通过 `scripts/android/build-release.sh` 签名构建。该脚本从 macOS Keychain 读取密码，使用本机保管的 JKS，并锁定首发发布证书指纹 `06656ff9f6f32d4e42670b3128391a8f6d5d350057ad816e049114b41923e814`。签名私钥及其恢复副本不上传 GitHub；CI 继续运行仓库源校验、协议测试和 `base` debug APK 构建，不持有发布密钥。
 
 2026-11-30 已由 `scripts/android/build-release.sh` 构建 `baseRelease` APK，并通过 `scripts/android/check-apk.py --release-certificate` 回读证书指纹和 APK 检查。JKS 口令保存在 macOS Keychain，恢复副本以密码加密后保存在外置备份盘。`scripts/android/publish-beta.sh` 只接受使用该固定证书签名的 `base` Release APK、匹配的证书指纹和指向当前 canonical `main` 的版本标签，发布后会回读 Release 附件。公开灰度 Release 尚未发布。
 

@@ -34,6 +34,8 @@ def check_apk(apk, release_certificate=None):
         for lib in archive.namelist():
             if not lib.startswith("lib/") or not lib.endswith(".so"):
                 continue
+            if lib.endswith(("libproot.so", "libloader.so", "libtalloc.so", "libandroid-shmem.so")):
+                raise ValueError(f"Pure remote OPL Link APK must not bundle local PRoot library {lib}")
             if lib.split("/")[1] != "arm64-v8a":
                 raise ValueError(f"Unexpected ABI in {lib}")
             if not lib.startswith("lib/arm64-v8a/"):

@@ -16,13 +16,10 @@ class HostError(
 ) : IOException(serverMessage?.takeIf { it.isNotBlank() } ?: "电脑返回 HTTP $status")
 
 /** The connection is bound to exactly one transport epoch. Handles never migrate. */
-class HostConnection private constructor(
+class HostConnection internal constructor(
     private val route: LinkRoute,
-    private var host: PairedHost?,
-    private val localHost: LocalHostCredentials?,
+    private var host: PairedHost,
 ) : Closeable {
-    internal constructor(route: LinkRoute, host: PairedHost) : this(route, host, null)
-    internal constructor(route: LinkRoute, localHost: LocalHostCredentials) : this(route, null, localHost)
 
     lateinit var capabilities: HostCapabilities
         private set
@@ -30,18 +27,11 @@ class HostConnection private constructor(
         private set
     private var acceptsGzip = false
     private val closed = java.util.concurrent.atomic.AtomicBoolean(false)
-    private val expectedHostId: String get() = localHost?.hostId ?: host?.ownerId.orEmpty()
-    private val accessToken: String get() = localHost?.token ?: host?.token.orEmpty()
-    private val loopbackPort: Int get() = (route as? LoopbackStudioRoute)?.port ?: LEGACY_LOOPBACK_PORT
-
-    init {
-        require(localHost == null || route is LoopbackStudioRoute) {
-            "Local Host credentials require the direct loopback route"
-        }
-    }
+    private val expectedHostId: String get() = host.ownerId
+    private val accessToken: String get() = host.token
 
     internal fun claim(code: String?): PairedHost {
-        val currentHost = host ?: throw IllegalStateException("本机 Host 不支持远程配对")
+        val currentHost = host
         val value = json(if (code == null) "account/claim" else "claim",
             obj("deviceName" to str(LinkRepository.resolvedDeviceName()), "code" to code?.let(::str)))
         require(value.text("schema") == LinkInvokeRequest.SCHEMA)
@@ -142,13 +132,8 @@ class HostConnection private constructor(
         check(!closed.get())
         require(method in setOf("GET", "POST", "PUT", "DELETE", "HEAD", "PATCH"))
         require(route.isNotBlank() && !route.startsWith('/') && '\\' !in route)
-        val path = if (localHost == null) {
-            val target = LoopbackTarget.validate(LoopbackTarget.ORIGIN + LoopbackTarget.PREFIX + route)
-            target.rawPath + (target.rawQuery?.let { "?$it" } ?: "")
-        } else {
-            require('#' !in route && '%' !in route.substringBefore('?'))
-            LoopbackTarget.PREFIX + route
-        }
+        val target = LoopbackTarget.validate(LoopbackTarget.ORIGIN + LoopbackTarget.PREFIX + route)
+        val path = target.rawPath + (target.rawQuery?.let { "?$it" } ?: "")
         val id = UUID.randomUUID().toString()
         val pairs = headers.map { (key, value) ->
             val name = key.lowercase(Locale.ROOT)
@@ -158,7 +143,7 @@ class HostConnection private constructor(
         }.toMutableList()
         if (accessToken.isNotEmpty() && route !in setOf("claim", "account/claim"))
             pairs.add(JsonValue.Array(listOf(str("authorization"), str("Bearer " + accessToken))))
-        val head = this.route.call(obj("op" to str("http.open"), "id" to str(id), "port" to num(loopbackPort.toLong()),
+        val head = this.route.call(obj("op" to str("http.open"), "id" to str(id), "port" to num(LEGACY_LOOPBACK_PORT.toLong()),
             "path" to str(path), "method" to str(method), "headers" to JsonValue.Array(pairs),
             "body" to body?.let { str(RemoteWire.base64(it)) }))
         try {

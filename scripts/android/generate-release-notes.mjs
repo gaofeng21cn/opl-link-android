@@ -3,7 +3,7 @@
  * Generates unified Chinese-first Release Notes for OPL Link Android
  * via gaofeng21cn/opl-release's shared generate-product-notes.mjs
  * (deepseek-flash -> gpt-6-luna -> copilot-auto -> mechanical fallback),
- * appending measured Base / localHost APK chooser and SHA-256 verification notes.
+ * appending measured APK size and SHA-256 verification notes.
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -15,7 +15,6 @@ const { values } = parseArgs({
   options: {
     tag: { type: 'string' },
     'base-apk': { type: 'string' },
-    'local-apk': { type: 'string', default: '' },
     output: { type: 'string' },
     repo: { type: 'string', default: process.env.GITHUB_REPOSITORY || 'gaofeng21cn/opl-link-android' },
   },
@@ -23,7 +22,7 @@ const { values } = parseArgs({
 });
 
 if (!values.tag || !values['base-apk'] || !values.output) {
-  console.error('Usage: generate-release-notes.mjs --tag <vX.Y.Z[-beta.N]> --base-apk <path> [--local-apk <path>] --output <path>');
+  console.error('Usage: generate-release-notes.mjs --tag <vX.Y.Z[-beta.N]> --base-apk <path> --output <path>');
   process.exit(2);
 }
 
@@ -128,23 +127,14 @@ try {
 
     const highlights = readFileSync(highlightsPath, 'utf8').trim();
     const baseSize = formatSizeMiB(values['base-apk']);
-    const localSize = values['local-apk'] ? formatSizeMiB(values['local-apk']) : '';
     const baseSuffix = baseSize ? '（' + baseSize + '）' : '';
-    const localSuffix = localSize ? '（' + localSize + '）' : '';
 
     const chooserLines = [
-      '## 安装包选择与校验',
+      '## 安装包与完整性校验',
       '',
-      '- **标准伴侣版（推荐大多数手机与平板用户）**：下载 `app-base-release.apk`' + baseSuffix + '，支持通过加密链路连接家中或云端 One Person Lab / Fleet 节点。',
-    ];
-    if (values['local-apk']) {
-      chooserLines.push(
-        '- **本机宿主增强版（进阶设备）**：下载 `app-localHost-release.apk`' + localSuffix + '，在标准伴侣能力基础上额外内置本机 Codex Host 运行支持。',
-      );
-    }
-    chooserLines.push(
+      '- **纯远程伴侣版**：下载 `app-base-release.apk`' + baseSuffix + '，通过端到端加密链路连接 Mac、Linux 或平板独立版 `One Person Lab Android` 宿主节点。',
       '- **签名与完整性核验**：安装或侧载前请对照下方 Assets 中的 `SHA256SUMS.txt` 核验 APK 哈希摘要；覆盖升级时要求与既有维护者签名证书一致。',
-    );
+    ];
 
     const compareLine = prevTag
       ? '**完整变更记录**：[`' + prevTag + '...' + values.tag + '`](https://github.com/' + values.repo + '/compare/' + prevTag + '...' + values.tag + ')'
