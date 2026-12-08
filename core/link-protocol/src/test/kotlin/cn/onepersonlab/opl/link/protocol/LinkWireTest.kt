@@ -175,11 +175,13 @@ class LinkWireTest {
         assertEquals(uploadId, UploadPlanner.validateReceipt(json(uploading), 1, 0, now, uploadId))
         val reply = """{"id":"$uploadId","size":1,"receivedBytes":1,"status":"complete","expiresAt":"2026-11-29T00:10:00.000Z"}"""
         assertEquals(uploadId, UploadPlanner.validateReceipt(json(reply), 1, 1, now, uploadId))
+        assertEquals(uploadId, UploadPlanner.validateReceipt(json(reply.replace("complete", "ready")), 1, 1, now, uploadId))
         for (bad in listOf(reply.replace("complete", "uploading"), reply.replace("00:10", "00:11"),
             reply.replace("00:10", "00:00"), reply.replace("\"receivedBytes\":1", "\"receivedBytes\":0"))) {
             assertThrows(WireException::class.java) { UploadPlanner.validateReceipt(json(bad), 1, 1, now) }
         }
         assertThrows(WireException::class.java) { UploadPlanner.validateReceipt(json(uploading.replace("uploading", "complete")), 1, 0, now) }
+        assertThrows(WireException::class.java) { UploadPlanner.validateReceipt(json(uploading.replace("uploading", "ready")), 1, 0, now) }
     }
 
     @Test
@@ -245,5 +247,76 @@ class LinkWireTest {
         assertEquals(tickets.toSet(), reconnected.uncertain.toSet())
         assertTrue(reconnected.clearAfterOwnerReadback(tickets.first()))
         assertEquals(tickets.drop(1).toSet(), reconnected.uncertain.toSet())
+    }
+
+    @Test
+    fun unifiedEmbeddedHostDecodesDualHarnessesAndCapabilities() {
+        val payload = json("""
+            {
+              "schema": "${LinkInvokeRequest.SCHEMA}",
+              "host": {
+                "name": "Galaxy Tab S10",
+                "platform": "android"
+              },
+              "capabilities": [
+                "listThreads",
+                "readThread",
+                "readThreadItem",
+                "startTurn",
+                "steerTurn",
+                "interruptTurn",
+                "readCodexModels",
+                "forkThread",
+                "streamingDrafts",
+                "resumableEvents",
+                "e2eePush",
+                "multiHarness"
+              ],
+              "harnesses": [
+                {
+                  "id": "codex",
+                  "kind": "codex",
+                  "name": "Codex",
+                  "mode": "readwrite",
+                  "online": true,
+                  "enabled": true,
+                  "capabilities": ["listThreads", "readThread", "startTurn", "steerTurn", "interruptTurn", "readCodexModels", "forkThread"]
+                },
+                {
+                  "id": "antigravity-cli",
+                  "kind": "antigravity",
+                  "name": "Antigravity",
+                  "mode": "readwrite",
+                  "online": true,
+                  "enabled": true,
+                  "capabilities": ["listThreads", "readThread", "startTurn", "steerTurn", "interruptTurn"]
+                }
+              ]
+            }
+        """.trimIndent())
+
+        val decoded = HostCapabilities.decode(payload)
+
+        assertFalse(decoded.legacyStudio)
+        assertEquals("Galaxy Tab S10", decoded.name)
+        assertEquals(2, decoded.harnesses.size)
+
+        val codex = decoded.harnesses.single { it.id == "codex" }
+        assertTrue(codex.online)
+        assertTrue(codex.writable)
+        assertTrue(codex.supportsModels)
+        assertTrue("forkThread" in codex.capabilities)
+        assertTrue(codex.supports(LinkInvokeMethod.readCodexModels))
+        assertTrue(codex.supports(LinkInvokeMethod.startTurn))
+
+        val antigravity = decoded.harnesses.single { it.id == "antigravity-cli" }
+        assertEquals("antigravity", antigravity.filterId)
+        assertEquals("Antigravity", antigravity.displayName)
+        assertTrue(antigravity.online)
+        assertTrue(antigravity.writable)
+        assertFalse(antigravity.supportsModels)
+        assertTrue(antigravity.supports(LinkInvokeMethod.startTurn))
+        assertTrue(antigravity.supports(LinkInvokeMethod.listThreads))
+        assertTrue(antigravity.supports(LinkInvokeMethod.readThreadItem))
     }
 }
