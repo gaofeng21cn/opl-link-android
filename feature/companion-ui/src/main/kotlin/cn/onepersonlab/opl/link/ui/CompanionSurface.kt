@@ -352,6 +352,13 @@ fun AppRoot(
                 showConnections = false
                 if (firstLink != null) { firstLink = null; onPairLinkConsumed() }
             },
+            onSyncLocalGateway = if (localRuntimeManager != null && localState?.status == LocalHostRuntimeStatus.RUNNING) {
+                { email, password ->
+                    val res = localRuntimeManager.loginGatewayAccount(email, password)
+                    if (res.isSuccess) model.refresh()
+                    res
+                }
+            } else null,
         )
     }
 
@@ -635,7 +642,7 @@ private fun DirectoryPane(
     modifier: Modifier = Modifier,
 ) {
     Column(modifier.padding(horizontal = 16.dp)) {
-        HostAndHarnessSelector(model, onNew, localRuntimeManager, openCodexSetup)
+        HostAndHarnessSelector(model, onNew, localRuntimeManager, openCodexSetup, openConnections)
         if (model.selectedHost == null) EmptyState(
             "连接一台电脑", "这里会显示电脑或本机节点上的 Codex、Claude Code、Antigravity 和 DeepSeek Harness 会话。", "连接电脑", openConnections,
         ) else ThreadListPane(model, Modifier.weight(1f).fillMaxWidth())
@@ -648,6 +655,7 @@ private fun HostAndHarnessSelector(
     onNew: (Harness) -> Unit,
     localRuntimeManager: LocalHostRuntimeManager?,
     openCodexSetup: () -> Unit,
+    openConnections: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -682,7 +690,7 @@ private fun HostAndHarnessSelector(
         if (localWorkspace) OutlinedButton(onClick = {
             context.startActivity(Intent().setClassName(context, "cn.onepersonlab.opl.link.runtime.WorkspaceActivity"))
         }) { Text("本机工作区") }
-        localRuntimeManager?.let { LocalRuntimeCard(it, scope, model, openCodexSetup) }
+        localRuntimeManager?.let { LocalRuntimeCard(it, scope, model, openCodexSetup, openConnections) }
         if (host == null) return@Column
         if (model.harnesses.isEmpty() && model.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         val entries = remember(model.harnesses) { unifiedHarnesses(model.harnesses) }
@@ -733,6 +741,7 @@ private fun LocalRuntimeCard(
     scope: kotlinx.coroutines.CoroutineScope,
     model: CompanionModel,
     openCodexSetup: () -> Unit,
+    openConnections: () -> Unit,
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -786,6 +795,9 @@ private fun LocalRuntimeCard(
                         }) { Text("本地导入") }
                     }
                     if (snapshot.status == LocalHostRuntimeStatus.RUNNING) {
+                        if (snapshot.remoteReasonCode == "account_required") {
+                            Button(enabled = !busy, onClick = openConnections) { Text("登录本机账号") }
+                        }
                         OutlinedButton(enabled = !busy, onClick = openCodexSetup) { Text("配置 Codex / 工作台") }
                         OutlinedButton(enabled = !busy, onClick = {
                             busy = true

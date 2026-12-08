@@ -56,4 +56,31 @@ class AppUpdaterTest {
             AppUpdater.requireAllowlistedHttpsUrl("https://evil.example.com/app-localHost-release.apk")
         }
     }
+
+    @Test
+    fun parsesAtomFeedTagsAndExpandedAssetsForRateLimitFallback() {
+        val atom = """
+            <feed>
+              <entry><link rel="alternate" type="text/html" href="https://github.com/gaofeng21cn/opl-link-android/releases/tag/v0.3.0-beta.3"/></entry>
+              <entry><link rel="alternate" type="text/html" href="https://github.com/gaofeng21cn/opl-link-android/releases/tag/android-runtime-v0.1.19"/></entry>
+              <entry><link rel="alternate" type="text/html" href="https://github.com/gaofeng21cn/opl-link-android/releases/tag/v0.3.0-beta.3"/></entry>
+            </feed>
+        """.trimIndent()
+        assertEquals(
+            listOf("v0.3.0-beta.3", "android-runtime-v0.1.19"),
+            AppUpdater.parseAtomReleaseTags(atom, "gaofeng21cn/opl-link-android"),
+        )
+
+        val expanded = """
+            <ul>
+              <li><a href="/gaofeng21cn/opl-link-android/releases/download/v0.3.0-beta.3/app-base-release.apk">base</a></li>
+              <li><a href="/gaofeng21cn/opl-link-android/releases/download/v0.3.0-beta.3/app-localHost-release.apk">local</a></li>
+              <li><a href="/gaofeng21cn/opl-link-android/releases/download/v0.3.0-beta.3/SHA256SUMS.txt">sums</a></li>
+            </ul>
+        """.trimIndent()
+        assertEquals(
+            setOf("app-base-release.apk", "app-localHost-release.apk", "SHA256SUMS.txt"),
+            AppUpdater.parseExpandedAssetNames(expanded, "gaofeng21cn/opl-link-android", "v0.3.0-beta.3"),
+        )
+    }
 }

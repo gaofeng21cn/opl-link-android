@@ -93,6 +93,12 @@ class AndroidLocalRuntimeManager(context: Context) {
         return LocalStudioLinkAuthorization.createRemotePairing(expectedPort, password)
     }
 
+    @Synchronized
+    fun loginGatewayAccount(email: String, accountPassword: String): LocalRemoteAccessStatus {
+        val (expectedPort, password) = runningAdminCredentials()
+        return LocalStudioLinkAuthorization.loginGatewayAccount(expectedPort, password, email, accountPassword)
+    }
+
     private fun runningAdminCredentials(): Pair<Int, String> {
         val expectedPort = checkNotNull(port) { "本机 Studio 尚未启动。" }
         check(process?.isAlive == true && current.status == LocalRuntimeStatus.RUNNING) { "本机 Studio 未在运行。" }

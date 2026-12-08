@@ -203,6 +203,24 @@ class LocalRuntimeManagerAdapter(context: Context, private val repository: LinkR
         }.getOrNull()
     }
 
+    override suspend fun loginGatewayAccount(email: String, password: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val result = runCatching {
+            remoteAccess = manager.loginGatewayAccount(email, password)
+            _state.value = mapWithExtras(_state.value).copy(
+                updateMessage = "本机节点已登录 OPL 账号，正在刷新模型与远程状态。",
+            )
+        }
+        if (result.isSuccess) {
+            refresh()
+        } else {
+            val err = result.exceptionOrNull()
+            _state.value = _state.value.copy(
+                updateMessage = err?.message ?: "本机节点登录 OPL 账号失败。",
+            )
+        }
+        result
+    }
+
     private fun restoreLocalHost(snapshot: cn.onepersonlab.opl.link.runtime.LocalRuntimeSnapshot): LocalHostRuntimeSnapshot {
         val credentials = repository.localHostAccess()
         if (credentials == null) {

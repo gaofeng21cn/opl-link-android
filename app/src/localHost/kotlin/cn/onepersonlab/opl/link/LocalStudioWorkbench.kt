@@ -134,6 +134,10 @@ internal class StudioWorkbenchBrowser(
     private val cookies = CookieManager.getInstance()
 
     init {
+        layoutParams = android.view.ViewGroup.LayoutParams(
+            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+        )
         require(initialPath in StudioWorkbenchNavigationPolicy.MAIN_FRAME_PATHS)
         require(origin.scheme == "http" && origin.host == "127.0.0.1" && origin.port in 1..65535 &&
             origin.rawAuthority == "127.0.0.1:${origin.port}" && origin.rawPath.isEmpty() &&
