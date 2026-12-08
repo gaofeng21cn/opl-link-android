@@ -60,7 +60,7 @@ internal data class SemVer(
     }
 
     companion object {
-        private val PATTERN = Regex("^v?(\\d+)\\.(\\d+)\\.(\\d+)(?:-([A-Za-z]+)(?:\\.(\\d+))?)?$")
+        private val PATTERN = Regex("^(?:android-)?v?(\\d+)\\.(\\d+)\\.(\\d+)(?:-([A-Za-z]+)(?:\\.(\\d+))?)?$")
 
         fun parse(raw: String): SemVer? {
             val match = PATTERN.matchEntire(raw.trim()) ?: return null
@@ -132,54 +132,65 @@ class AppUpdater internal constructor(
     }
 
     fun checkForUpdate(includePrereleases: Boolean = true): AppUpdateCheckResult {
-        val request = Request.Builder()
-            .url(RELEASES_API_URL)
-            .header("Accept", "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", "2022-11-28")
-            .header("User-Agent", "opl-link-android/$currentVersionName")
-            .build()
-        val body = http.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("检查更新失败（HTTP ${response.code}）。")
-            val source = response.body?.source() ?: throw IOException("更新服务响应为空。")
-            if (source.request(MAX_API_BYTES + 1L)) throw IOException("更新元数据超出大小限制。")
-            source.readByteArray()
-        }
-        val decoded = RemoteWire.decode(body, MAX_API_BYTES)
-        val releases = (decoded as? JsonValue.Array)?.values ?: throw IOException("更新目录格式无效。")
         val expectedAsset = expectedAssetName(distributionFlavor)
         val currentSemVer = SemVer.parse(currentVersionName)
         var best: Pair<SemVer, AppReleaseInfo>? = null
         var latestTagSeen: String? = null
-        for (entry in releases) {
-            if (entry["draft"]?.boolean == true) continue
-            val prerelease = entry["prerelease"]?.boolean == true
-            if (!includePrereleases && prerelease) continue
-            val tag = entry["tag_name"]?.string?.trim().orEmpty()
-            val semVer = SemVer.parse(tag) ?: continue
-            if (latestTagSeen == null) latestTagSeen = tag
-            val assetList = (entry["assets"] as? JsonValue.Array)?.values.orEmpty()
-            val targetAsset = assetList.firstOrNull { it["name"]?.string == expectedAsset } ?: continue
-            val downloadUrl = targetAsset["browser_download_url"]?.string.orEmpty()
-            if (runCatching { requireAllowlistedHttpsUrl(downloadUrl) }.isFailure) continue
-            val size = (targetAsset["size"] as? JsonValue.Number)?.value?.toLong() ?: 0L
-            if (size <= 0L || size > MAX_APK_BYTES) continue
-            val digest = parseSha256Digest(targetAsset["digest"]?.string)
-                ?: findChecksumFromAssetList(http, assetList, expectedAsset)
-            val info = AppReleaseInfo(
-                tag = tag,
-                version = "${semVer.major}.${semVer.minor}.${semVer.patch}" +
-                    (semVer.preTag?.let { "-$it" + (semVer.preNumber?.let { n -> ".$n" } ?: "") } ?: ""),
-                assetName = expectedAsset,
-                downloadUrl = downloadUrl,
-                sizeBytes = size,
-                expectedSha256 = digest,
-                notes = entry["body"]?.string.orEmpty().trim(),
-                prerelease = prerelease,
-            )
-            if (best == null || semVer > best.first) {
-                best = semVer to info
+        var succeededAny = false
+        var lastError: Throwable? = null
+        for (apiUrl in RELEASES_API_URLS) {
+            val releases = try {
+                val request = Request.Builder()
+                    .url(apiUrl)
+                    .header("Accept", "application/vnd.github+json")
+                    .header("X-GitHub-Api-Version", "2022-11-28")
+                    .header("User-Agent", "opl-link-android/$currentVersionName")
+                    .build()
+                val body = http.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) throw IOException("检查更新失败（HTTP ${response.code}）。")
+                    val source = response.body?.source() ?: throw IOException("更新服务响应为空。")
+                    if (source.request(MAX_API_BYTES + 1L)) throw IOException("更新元数据超出大小限制。")
+                    source.readByteArray()
+                }
+                val decoded = RemoteWire.decode(body, MAX_API_BYTES)
+                (decoded as? JsonValue.Array)?.values ?: throw IOException("更新目录格式无效。")
+            } catch (error: Throwable) {
+                lastError = error
+                continue
+            }
+            succeededAny = true
+            for (entry in releases) {
+                if (entry["draft"]?.boolean == true) continue
+                val prerelease = entry["prerelease"]?.boolean == true
+                if (!includePrereleases && prerelease) continue
+                val tag = entry["tag_name"]?.string?.trim().orEmpty()
+                val semVer = SemVer.parse(tag) ?: continue
+                if (latestTagSeen == null) latestTagSeen = tag
+                val assetList = (entry["assets"] as? JsonValue.Array)?.values.orEmpty()
+                val targetAsset = assetList.firstOrNull { it["name"]?.string == expectedAsset } ?: continue
+                val downloadUrl = targetAsset["browser_download_url"]?.string.orEmpty()
+                if (runCatching { requireAllowlistedHttpsUrl(downloadUrl) }.isFailure) continue
+                val size = (targetAsset["size"] as? JsonValue.Number)?.value?.toLong() ?: 0L
+                if (size <= 0L || size > MAX_APK_BYTES) continue
+                val digest = parseSha256Digest(targetAsset["digest"]?.string)
+                    ?: findChecksumFromAssetList(http, assetList, expectedAsset)
+                val info = AppReleaseInfo(
+                    tag = tag,
+                    version = "${semVer.major}.${semVer.minor}.${semVer.patch}" +
+                        (semVer.preTag?.let { "-$it" + (semVer.preNumber?.let { n -> ".$n" } ?: "") } ?: ""),
+                    assetName = expectedAsset,
+                    downloadUrl = downloadUrl,
+                    sizeBytes = size,
+                    expectedSha256 = digest,
+                    notes = entry["body"]?.string.orEmpty().trim(),
+                    prerelease = prerelease,
+                )
+                if (best == null || semVer > best.first) {
+                    best = semVer to info
+                }
             }
         }
+        if (!succeededAny && lastError != null) throw lastError
         val candidate = best ?: return AppUpdateCheckResult.UpToDate(currentVersionName, latestTagSeen)
         val isNewer = isCandidateNewer(currentSemVer, currentVersionName, candidate.first, candidate.second.tag)
         return if (isNewer) {
@@ -318,8 +329,10 @@ class AppUpdater internal constructor(
     private fun updatesDir(): File = File(appContext.cacheDir, "updates")
 
     companion object {
-        internal const val RELEASES_API_URL =
-            "https://api.github.com/repos/gaofeng21cn/opl-link-android/releases?per_page=12"
+        internal val RELEASES_API_URLS = listOf(
+            "https://api.github.com/repos/gaofeng21cn/opl-link-android/releases?per_page=15",
+            "https://api.github.com/repos/gaofeng21cn/opl-link/releases?per_page=15",
+        )
         internal const val PINNED_RELEASE_CERT_SHA256 =
             "06656ff9f6f32d4e42670b3128391a8f6d5d350057ad816e049114b41923e814"
         private const val MAX_API_BYTES = 2 * 1024 * 1024
@@ -369,7 +382,9 @@ class AppUpdater internal constructor(
             candidateSemVer: SemVer,
             candidateTag: String,
         ): Boolean {
-            if (currentSemVer == null) return candidateTag.removePrefix("v") != currentVersionName
+            if (currentSemVer == null) {
+                return candidateTag.removePrefix("android-").removePrefix("v") != currentVersionName
+            }
             if (candidateSemVer > currentSemVer) return true
             // Allow upgrading from 0.3.0-beta.1 to 0.3.0-beta.2, or matching tag with a higher build metadata
             return false
