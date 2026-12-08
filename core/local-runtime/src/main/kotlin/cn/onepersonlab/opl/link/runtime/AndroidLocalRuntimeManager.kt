@@ -1,6 +1,7 @@
 package cn.onepersonlab.opl.link.runtime
 
 import android.content.Context
+import android.os.Build
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -25,19 +26,31 @@ data class LocalRuntimeSnapshot(
     val detail: String,
     val version: String? = null,
     val port: Int? = null,
+    val seccompAccelerated: Boolean? = null,
+    val previousVersion: String? = null,
 )
 
 /** Android lifecycle owner for the optional signed Studio/PRoot runtime. */
 class AndroidLocalRuntimeManager(context: Context) {
     private val applicationContext = context.applicationContext
     private val installStore = RuntimeInstallStore(File(applicationContext.filesDir, "local-runtime"))
+    private val etcDir = File(applicationContext.filesDir, "local-host/etc")
+    private val dnsSync = LocalRuntimeDnsSync(applicationContext, etcDir, preferIpv4Only = false)
     private var process: Process? = null
     private var port: Int? = null
     private var instanceGeneration = 0L
+    private var seccompSupported: Boolean? = null
     private var current = LocalRuntimeSnapshot(LocalRuntimeStatus.NOT_INSTALLED, "尚未安装已验签的 Linux ARM64 运行时。")
 
     @Synchronized
     fun snapshot(): LocalRuntimeSnapshot = current
+
+    @Synchronized
+    fun activeManifest(): AndroidRuntimeArtifactVerifier.Manifest? =
+        runCatching { installStore.active()?.manifest }.getOrNull()
+
+    @Synchronized
+    fun previousVersion(): String? = runCatching { installStore.previousVersion() }.getOrNull()
 
     @Synchronized
     fun instanceGeneration(): Long = instanceGeneration
@@ -57,40 +70,103 @@ class AndroidLocalRuntimeManager(context: Context) {
         session.instanceGeneration == instanceGeneration
 
     @Synchronized
+    fun remoteAccessStatus(): LocalRemoteAccessStatus {
+        val (expectedPort, password) = runningAdminCredentials()
+        return LocalStudioLinkAuthorization.readRemoteAccess(expectedPort, password)
+    }
+
+    @Synchronized
+    fun setRemoteAccess(enable: Boolean): LocalRemoteAccessStatus {
+        val (expectedPort, password) = runningAdminCredentials()
+        return LocalStudioLinkAuthorization.setRemoteAccess(expectedPort, password, enable)
+    }
+
+    @Synchronized
+    fun reconnectRemoteAccess(): LocalRemoteAccessStatus {
+        val (expectedPort, password) = runningAdminCredentials()
+        return LocalStudioLinkAuthorization.reconnectRemoteAccess(expectedPort, password)
+    }
+
+    @Synchronized
+    fun createRemotePairing(): LocalRemotePairing {
+        val (expectedPort, password) = runningAdminCredentials()
+        return LocalStudioLinkAuthorization.createRemotePairing(expectedPort, password)
+    }
+
+    private fun runningAdminCredentials(): Pair<Int, String> {
+        val expectedPort = checkNotNull(port) { "本机 Studio 尚未启动。" }
+        check(process?.isAlive == true && current.status == LocalRuntimeStatus.RUNNING) { "本机 Studio 未在运行。" }
+        val password = File(applicationContext.filesDir, "local-host/data/.opl-studio/webui-password")
+            .readText(Charsets.US_ASCII).trim()
+        return expectedPort to password
+    }
+
+    @Synchronized
     fun install(manifest: ByteArray, signature: ByteArray, archive: File): LocalRuntimeSnapshot {
         require(process?.isAlive != true) { "停止本机节点后才能升级运行时" }
         return try {
             val installed = installStore.install(manifest, signature, archive)
             current = LocalRuntimeSnapshot(
-                LocalRuntimeStatus.VERIFIED,
-                "运行时已验签并安装到应用私有目录。",
-                installed.manifest.studioVersion,
+                status = LocalRuntimeStatus.VERIFIED,
+                detail = "运行时已验签并安装到应用私有目录。",
+                version = installed.manifest.studioVersion,
+                previousVersion = installStore.previousVersion(),
             )
             current
         } catch (error: Throwable) {
-            current = LocalRuntimeSnapshot(LocalRuntimeStatus.FAILED, "运行时安装失败：${error.message ?: error::class.java.simpleName}")
+            current = LocalRuntimeSnapshot(
+                status = LocalRuntimeStatus.FAILED,
+                detail = "运行时安装失败：${error.message ?: error::class.java.simpleName}",
+                previousVersion = previousVersion(),
+            )
             current
         }
     }
 
     @Synchronized
+    fun rollback(): LocalRuntimeSnapshot {
+        require(process?.isAlive != true) { "停止本机节点后才能回滚运行时" }
+        val rolledBack = installStore.rollback()
+        current = if (rolledBack != null) {
+            LocalRuntimeSnapshot(
+                status = LocalRuntimeStatus.VERIFIED,
+                detail = "已回滚到上一个已验签运行时版本 ${rolledBack.manifest.studioVersion}。",
+                version = rolledBack.manifest.studioVersion,
+                previousVersion = installStore.previousVersion(),
+            )
+        } else {
+            refresh()
+        }
+        return current
+    }
+
+    @Synchronized
     fun refresh(): LocalRuntimeSnapshot {
         val running = process
+        val prev = previousVersion()
         if (running?.isAlive == true) {
-            current = LocalRuntimeSnapshot(LocalRuntimeStatus.RUNNING, "本机 Studio 正在运行。", current.version, port)
+            current = LocalRuntimeSnapshot(
+                LocalRuntimeStatus.RUNNING,
+                "本机 Studio 正在运行。",
+                current.version,
+                port,
+                seccompSupported,
+                prev,
+            )
             return current
         }
+        dnsSync.close()
         process = null
         port = null
         current = try {
             val installed = installStore.active()
             if (installed == null) {
-                LocalRuntimeSnapshot(LocalRuntimeStatus.NOT_INSTALLED, "尚未安装已验签的 Linux ARM64 运行时。")
+                LocalRuntimeSnapshot(LocalRuntimeStatus.NOT_INSTALLED, "尚未安装已验签的 Linux ARM64 运行时。", previousVersion = prev)
             } else {
-                LocalRuntimeSnapshot(LocalRuntimeStatus.VERIFIED, "运行时已验签，等待启动。", installed.manifest.studioVersion)
+                LocalRuntimeSnapshot(LocalRuntimeStatus.VERIFIED, "运行时已验签，等待启动。", installed.manifest.studioVersion, previousVersion = prev)
             }
         } catch (error: Throwable) {
-            LocalRuntimeSnapshot(LocalRuntimeStatus.FAILED, "运行时校验失败：${error.message ?: error::class.java.simpleName}")
+            LocalRuntimeSnapshot(LocalRuntimeStatus.FAILED, "运行时校验失败：${error.message ?: error::class.java.simpleName}", previousVersion = prev)
         }
         return current
     }
@@ -99,19 +175,20 @@ class AndroidLocalRuntimeManager(context: Context) {
     fun start(): LocalRuntimeSnapshot {
         if (process?.isAlive == true) return refresh()
         instanceGeneration++
+        val prev = previousVersion()
         val installed = try {
             installStore.active()
         } catch (error: Throwable) {
-            current = LocalRuntimeSnapshot(LocalRuntimeStatus.FAILED, "运行时校验失败：${error.message ?: error::class.java.simpleName}")
+            current = LocalRuntimeSnapshot(LocalRuntimeStatus.FAILED, "运行时校验失败：${error.message ?: error::class.java.simpleName}", previousVersion = prev)
             return current
         } ?: run {
-            current = LocalRuntimeSnapshot(LocalRuntimeStatus.NOT_INSTALLED, "尚未安装已验签的 Linux ARM64 运行时。")
+            current = LocalRuntimeSnapshot(LocalRuntimeStatus.NOT_INSTALLED, "尚未安装已验签的 Linux ARM64 运行时。", previousVersion = prev)
             return current
         }
         val native = try {
             LocalNativeRuntimeFiles.ensure(applicationContext)
         } catch (error: Throwable) {
-            current = LocalRuntimeSnapshot(LocalRuntimeStatus.FAILED, "无法准备本机 PRoot 依赖：${error.message ?: error::class.java.simpleName}", installed.manifest.studioVersion)
+            current = LocalRuntimeSnapshot(LocalRuntimeStatus.FAILED, "无法准备本机 PRoot 依赖：${error.message ?: error::class.java.simpleName}", installed.manifest.studioVersion, previousVersion = prev)
             return current
         }
         val proot = File(native, "libproot.so")
@@ -121,23 +198,30 @@ class AndroidLocalRuntimeManager(context: Context) {
                 LocalRuntimeStatus.FAILED,
                 "运行时已验签，但 localHost APK 未提供 PRoot 启动器（libproot.so/libloader.so）。",
                 installed.manifest.studioVersion,
+                previousVersion = prev,
             )
             return current
         }
         var startedProcess: Process? = null
         return try {
             val data = File(applicationContext.filesDir, "local-host/data").also { require(it.mkdirs() || it.isDirectory) }
+            File(data, ".opl-studio/node-compile-cache").mkdirs()
             val projects = workspaceForStudio()
             val temporary = File(applicationContext.cacheDir, "local-host/tmp").also { require(it.mkdirs() || it.isDirectory) }
             prepareGuestMounts(installed.rootfs)
+            dnsSync.start()
             rotateSecret(data, "webui-password")
             rotateSecret(data, "webui-session-secret")
+            val useSeccomp = seccompSupported ?: probeSeccomp(proot, loader, native, installed.rootfs, temporary)
+                .also { seccompSupported = it }
             val command = listOf(
                 proot.absolutePath,
                 "--kill-on-exit",
                 "-r", installed.rootfs.absolutePath,
                 "-b", "${data.absolutePath}:/data",
                 "-b", "${projects.absolutePath}:/projects",
+                "-b", "${dnsSync.resolvConfFile.absolutePath}:/etc/resolv.conf",
+                "-b", "${dnsSync.hostsFile.absolutePath}:/etc/hosts",
                 "-b", "/dev:/dev",
                 "-b", "/proc:/proc",
                 "-b", "${temporary.absolutePath}:/tmp",
@@ -145,21 +229,25 @@ class AndroidLocalRuntimeManager(context: Context) {
                 "/usr/bin/dash", "-c", STUDIO_SUPERVISOR, "opl-supervisor",
                 installed.manifest.entrypoint,
             )
-            val environment = mapOf(
+            val environment = linkedMapOf(
                 "PROOT_TMP_DIR" to temporary.absolutePath,
                 "PROOT_LOADER" to loader.absolutePath,
                 "LD_LIBRARY_PATH" to native.absolutePath,
                 "HOME" to "/data",
                 "TMPDIR" to "/tmp",
-                "PATH" to "/usr/local/bin:/usr/bin:/bin",
+                "PATH" to "/opt/opl-framework/bin:/opt/codex/bin:/opt/agy/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                "NODE_COMPILE_CACHE" to "/data/.opl-studio/node-compile-cache",
+                "NODE_OPTIONS" to "--max-old-space-size=1536",
+                "UV_THREADPOOL_SIZE" to "4",
                 "OPL_HEADLESS_HOST" to "127.0.0.1",
                 "OPL_HEADLESS_PORT" to "0",
                 "OPL_LINK_ALLOW_LOOPBACK_HTTP" to "1",
-                "OPL_LINK_HOST_NAME" to "OPL Link Android 本机",
+                "OPL_LINK_HOST_NAME" to localHostName(),
                 "OPL_WEBUI_PASSWORD_FILE" to "/data/.opl-studio/webui-password",
                 "OPL_WEBUI_SESSION_SECRET_FILE" to "/data/.opl-studio/webui-session-secret",
                 "SSL_CERT_FILE" to "/etc/ssl/certs/ca-certificates.crt",
             )
+            if (!useSeccomp) environment["PROOT_NO_SECCOMP"] = "1"
             val started = ProcessBuilder(command).apply {
                 directory(applicationContext.filesDir)
                 redirectErrorStream(true)
@@ -170,15 +258,29 @@ class AndroidLocalRuntimeManager(context: Context) {
             process = started
             val detectedPort = awaitReportedPort(started)
             port = detectedPort
-            current = LocalRuntimeSnapshot(LocalRuntimeStatus.RUNNING, "本机 Studio 已在回环地址启动。", installed.manifest.studioVersion, detectedPort)
+            current = LocalRuntimeSnapshot(
+                LocalRuntimeStatus.RUNNING,
+                "本机 Studio 已在回环地址启动" + if (useSeccomp) "（seccomp 加速）。" else "。",
+                installed.manifest.studioVersion,
+                detectedPort,
+                useSeccomp,
+                prev,
+            )
             current
         } catch (error: Throwable) {
             startedProcess?.let { started ->
                 stopProcess(started)
             }
+            dnsSync.close()
             process = null
             port = null
-            current = LocalRuntimeSnapshot(LocalRuntimeStatus.FAILED, "本机 Studio 启动失败：${error.message ?: error::class.java.simpleName}", installed.manifest.studioVersion)
+            current = LocalRuntimeSnapshot(
+                LocalRuntimeStatus.FAILED,
+                "本机 Studio 启动失败：${error.message ?: error::class.java.simpleName}",
+                installed.manifest.studioVersion,
+                seccompAccelerated = seccompSupported,
+                previousVersion = prev,
+            )
             current
         }
     }
@@ -211,6 +313,7 @@ class AndroidLocalRuntimeManager(context: Context) {
         val running = process
         if (running != null) instanceGeneration++
         running?.let(::stopProcess)
+        dnsSync.close()
         process = null
         port = null
         return refresh()
@@ -224,10 +327,57 @@ class AndroidLocalRuntimeManager(context: Context) {
     }
 
     private fun prepareGuestMounts(rootfs: File) {
-        listOf("data", "projects", "dev", "proc", "tmp").forEach {
+        listOf("data", "projects", "dev", "proc", "tmp", "etc").forEach {
             val directory = File(rootfs, it)
             require(directory.mkdirs() || directory.isDirectory) { "Cannot create guest mount $it" }
         }
+        // Ensure PRoot bind-mount targets under /etc exist as regular files, not dangling symlinks.
+        listOf("resolv.conf", "hosts").forEach { targetName ->
+            val target = File(rootfs, "etc/$targetName")
+            if (Files.isSymbolicLink(target.toPath())) {
+                Files.deleteIfExists(target.toPath())
+            }
+            if (!target.exists()) target.createNewFile()
+        }
+    }
+
+    private fun probeSeccomp(
+        proot: File,
+        loader: File,
+        native: File,
+        rootfs: File,
+        temporary: File,
+    ): Boolean = runCatching {
+        val probe = ProcessBuilder(
+            proot.absolutePath,
+            "--kill-on-exit",
+            "-r", rootfs.absolutePath,
+            "-b", "/dev:/dev",
+            "-b", "/proc:/proc",
+            "-b", "${temporary.absolutePath}:/tmp",
+            "-w", "/",
+            "/usr/bin/dash", "-c", "echo ok",
+        ).apply {
+            directory(applicationContext.filesDir)
+            redirectErrorStream(true)
+            environment().clear()
+            environment()["PROOT_TMP_DIR"] = temporary.absolutePath
+            environment()["PROOT_LOADER"] = loader.absolutePath
+            environment()["LD_LIBRARY_PATH"] = native.absolutePath
+            environment()["PATH"] = "/usr/bin:/bin"
+        }.start()
+        val finished = probe.waitFor(5, TimeUnit.SECONDS)
+        if (!finished) {
+            probe.destroyForcibly()
+            false
+        } else {
+            probe.exitValue() == 0
+        }
+    }.getOrDefault(false)
+
+    private fun localHostName(): String {
+        val model = Build.MODEL.orEmpty().trim().filter { !it.isISOControl() }.take(72)
+        return if (model.isNotEmpty()) model else "OPL Link Android 本机"
     }
 
     private fun workspaceForStudio(): File {
@@ -303,7 +453,7 @@ class AndroidLocalRuntimeManager(context: Context) {
             start()
         }
 
-        require(ready.await(30, TimeUnit.SECONDS)) { "Studio startup timed out before reporting a loopback port" }
+        require(ready.await(45, TimeUnit.SECONDS)) { "Studio startup timed out before reporting a loopback port" }
         val port = reportedPort.get()
         require(port in 1..65535) {
             val exit = if (started.isAlive) "still running" else "exited with code ${started.exitValue()}"

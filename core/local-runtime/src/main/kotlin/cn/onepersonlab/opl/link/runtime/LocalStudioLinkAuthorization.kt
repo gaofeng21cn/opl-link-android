@@ -17,6 +17,19 @@ data class LocalStudioAuthorization(
     val token: String,
 )
 
+data class LocalRemoteAccessStatus(
+    val status: String,
+    val enabled: Boolean,
+    val reasonCode: String? = null,
+    val deviceCount: Int = 0,
+)
+
+data class LocalRemotePairing(
+    val link: String,
+    val fingerprint: String,
+    val expiresAtMillis: Long,
+)
+
 /** Creates one Android device authorization through the Studio's existing local pairing API. */
 object LocalStudioLinkAuthorization {
     private const val DEVICE_NAME = "OPL Link Android 本机"
@@ -68,6 +81,79 @@ object LocalStudioLinkAuthorization {
         val csrf = login.json().text("csrfToken")
         require(csrf.isNotBlank() && csrf.length <= 512 && csrf.none(Char::isISOControl))
         return StudioWebSession(origin, cookie, csrf, instanceGeneration)
+    }
+
+    fun readRemoteAccess(port: Int, password: String): LocalRemoteAccessStatus {
+        val origin = "http://127.0.0.1:$port"
+        val session = loginWebSession(port, password)
+        val headers = mapOf("cookie" to session.cookie)
+        val response = request(origin, "/api/link-management/devices", "GET", headers)
+        require(response.status == 200) { "读取本机远程访问状态失败（HTTP ${response.status}）。" }
+        return parseRemoteDevices(response.json())
+    }
+
+    fun setRemoteAccess(port: Int, password: String, enable: Boolean): LocalRemoteAccessStatus {
+        val origin = "http://127.0.0.1:$port"
+        val session = loginWebSession(port, password)
+        val headers = mapOf("cookie" to session.cookie, "x-csrf-token" to session.csrf)
+        val path = if (enable) "/api/link-management/enable" else "/api/link-management/disable"
+        val response = request(origin, path, "POST", headers, jsonObject())
+        require(response.status == 200) {
+            val detail = runCatching { response.json()["error"]?.get("message")?.string }.getOrNull()
+            detail ?: "切换本机远程访问失败（HTTP ${response.status}）。"
+        }
+        return runCatching { readRemoteAccess(port, password) }
+            .getOrElse { parseRemoteInternetObject(response.json(), 0) }
+    }
+
+    fun reconnectRemoteAccess(port: Int, password: String): LocalRemoteAccessStatus {
+        val origin = "http://127.0.0.1:$port"
+        val session = loginWebSession(port, password)
+        val headers = mapOf("cookie" to session.cookie, "x-csrf-token" to session.csrf)
+        val response = request(origin, "/api/link-management/reconnect", "POST", headers, jsonObject())
+        require(response.status == 200) { "重连本机远程服务失败（HTTP ${response.status}）。" }
+        return runCatching { readRemoteAccess(port, password) }
+            .getOrElse { parseRemoteInternetObject(response.json(), 0) }
+    }
+
+    fun createRemotePairing(port: Int, password: String): LocalRemotePairing {
+        val origin = "http://127.0.0.1:$port"
+        val session = loginWebSession(port, password)
+        val headers = mapOf("cookie" to session.cookie, "x-csrf-token" to session.csrf)
+        val response = request(origin, "/api/link-management/pair", "POST", headers, jsonObject())
+        require(response.status == 200) {
+            val detail = runCatching { response.json()["error"]?.get("message")?.string }.getOrNull()
+            detail ?: "生成本机配对链接失败（HTTP ${response.status}）。"
+        }
+        val payload = response.json()
+        val link = (payload["pairingURL"] ?: payload["url"] ?: payload["link"])?.string?.trim()
+            ?.takeIf { it.startsWith("opllink://pair?", ignoreCase = true) }
+            ?: throw IllegalStateException("本机 OPL App 未返回有效的配对链接。")
+        val fingerprint = (payload["hostFingerprint"] ?: payload["fingerprint"])?.string?.trim().orEmpty()
+        val expiresAtMillis = when (val raw = payload["expiresAt"]) {
+            is JsonValue.Number -> raw.value.toLong()
+            is JsonValue.StringValue -> runCatching { java.time.Instant.parse(raw.value).toEpochMilli() }.getOrDefault(0L)
+            else -> 0L
+        }
+        return LocalRemotePairing(link = link, fingerprint = fingerprint, expiresAtMillis = expiresAtMillis)
+    }
+
+    private fun parseRemoteDevices(value: JsonValue): LocalRemoteAccessStatus {
+        val devices = (value["devices"] as? JsonValue.Array)?.values?.size ?: 0
+        val internet = value["internet"]
+        return parseRemoteInternetObject(internet, devices)
+    }
+
+    private fun parseRemoteInternetObject(internet: JsonValue?, deviceCount: Int): LocalRemoteAccessStatus {
+        val status = internet?.get("status")?.string?.trim().orEmpty().ifEmpty { "disabled" }
+        val enabled = internet?.get("enabled")?.boolean ?: (status !in setOf("disabled", "off"))
+        val reason = internet?.get("reasonCode")?.string?.trim()?.takeIf { it.isNotEmpty() }
+        return LocalRemoteAccessStatus(
+            status = status,
+            enabled = enabled,
+            reasonCode = reason,
+            deviceCount = deviceCount,
+        )
     }
 
     private fun revokeOldDevice(origin: String, password: String, deviceId: String) {
@@ -148,6 +234,9 @@ object LocalStudioLinkAuthorization {
 
     private val API_PATHS = setOf(
         "/api/auth/login", "/api/link/bootstrap", "/api/link/pair", "/api/link/claim",
+        "/api/link-management/devices", "/api/link-management/enable",
+        "/api/link-management/disable", "/api/link-management/reconnect",
+        "/api/link-management/pair",
     )
     private val DEVICE_PATH = Regex("/api/link/devices/[0-9a-fA-F-]{36}")
     private val UUID_PATTERN = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")

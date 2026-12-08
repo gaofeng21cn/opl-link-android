@@ -21,8 +21,8 @@ android {
         applicationId = "cn.onepersonlab.opl.link"
         minSdk = 29
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.2.3"
+        versionCode = 5
+        versionName = "0.3.0"
         ndk.abiFilters += "arm64-v8a"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -43,24 +43,25 @@ android {
         create("base") {
             dimension = "distribution"
             buildConfigField("boolean", "LOCAL_HOST_ENABLED", "false")
+            buildConfigField("String", "DISTRIBUTION_FLAVOR", "\"base\"")
         }
         create("localHost") {
             dimension = "distribution"
             buildConfigField("boolean", "LOCAL_HOST_ENABLED", "true")
+            buildConfigField("String", "DISTRIBUTION_FLAVOR", "\"localHost\"")
         }
     }
 
     buildTypes {
         getByName("release") {
-            // Phase 0 has no Go receipt. Keep the optional local runtime debug-only
-            // until its physical qualification gate is explicitly satisfied.
-            buildConfigField("boolean", "LOCAL_HOST_ENABLED", "false")
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             if (releaseSigningReady) signingConfig = signingConfigs.getByName("release")
         }
-    }
-
-    androidComponents.beforeVariants(androidComponents.selector().all()) { variant ->
-        if (variant.name == "localHostRelease") variant.enable = false
     }
 
     buildFeatures {

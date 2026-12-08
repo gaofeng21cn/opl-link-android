@@ -184,6 +184,24 @@ class AndroidRuntimeArtifactVerifierTest {
         assertEquals(834_893_034L, verified.archive.length())
     }
 
+    @Test
+    fun singlePassVerifyAndExtractMatchesExpectedBehaviorOnRealArchiveWhenProvided() {
+        val archivePath = System.getenv("OPL_ANDROID_RUNTIME_FIXTURE_ARCHIVE")
+            ?: System.getProperty("opl.android.runtime.archive")
+        assumeTrue("Set OPL_ANDROID_RUNTIME_FIXTURE_ARCHIVE to run the single-pass archive check", !archivePath.isNullOrBlank())
+
+        val destination = File.createTempFile("runtime-singlepass-", "").apply { delete() }
+        try {
+            val extracted = AndroidRuntimeArtifactVerifier.verifyAndExtract(
+                manifestBytes, signatureBytes, File(archivePath!!), destination,
+            )
+            assertEquals("0.1.19", extracted.studioVersion)
+            assertEquals(true, File(destination, "usr/local/bin/node").exists())
+        } finally {
+            destination.deleteRecursively()
+        }
+    }
+
     private fun fixture(name: String): ByteArray =
         javaClass.getResourceAsStream("/runtime-v0.1.19/$name")!!.use { it.readBytes() }
 

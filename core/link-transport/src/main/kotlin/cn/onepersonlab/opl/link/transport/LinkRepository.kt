@@ -14,7 +14,11 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /** Each enrollment has its own transport identity, pinned Host key, bearer and state. */
-class LinkRepository(context: Context, private val localHostEnabled: Boolean = false) {
+class LinkRepository(
+    context: Context,
+    private val localHostEnabled: Boolean = false,
+    private val clientVersion: String = DEFAULT_CLIENT_VERSION,
+) {
     private val app = context.applicationContext
     internal val ok = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
         .retryOnConnectionFailure(false).authenticator(Authenticator.NONE)
@@ -135,8 +139,8 @@ class LinkRepository(context: Context, private val localHostEnabled: Boolean = f
 
     private fun enroll(host: PairedHost, grant: String): PairedHost {
         val device = obj(
-            "deviceId" to str(host.deviceId), "name" to str(DEVICE_NAME), "role" to str("client"),
-            "platform" to str("android"), "clientVersion" to str("0.1.0"),
+            "deviceId" to str(host.deviceId), "name" to str(resolvedDeviceName()), "role" to str("client"),
+            "platform" to str("android"), "clientVersion" to str(clientVersion),
             "identityKey" to str(RemoteWire.base64Url(NoiseIkChannel.publicKey(RemoteWire.decodeBase64Url(host.privateKey)))),
         )
         val result = if (host.discovered) {
@@ -356,6 +360,12 @@ class LinkRepository(context: Context, private val localHostEnabled: Boolean = f
         const val LOCAL_HOST_KEY = "host:local"
         private const val LOCAL_HOST_SCHEMA = "opl_link_android_local_host.v1"
         private const val DEVICE_NAME = "OPL Link Android"
+        private const val DEFAULT_CLIENT_VERSION = "0.3.0"
+
+        internal fun resolvedDeviceName(): String {
+            val model = android.os.Build.MODEL.orEmpty().trim().filter { !it.isISOControl() }.take(64)
+            return if (model.isNotEmpty()) model else DEVICE_NAME
+        }
         // More than one Android component can briefly own a repository during recreation.
         private val locks = Array(64) { Any() }
         private fun lock(key: String) = locks[Math.floorMod(key.hashCode(), locks.size)]

@@ -22,6 +22,7 @@ class MainActivity : ComponentActivity() {
     private val repository get() = app.repository
     private val model by viewModels<CompanionModel> { LinkModelFactory(repository) }
     private val localRuntimeManager get() = app.localRuntimeManager
+    private val appUpdater get() = app.appUpdater
     private var pairingLink by mutableStateOf<String?>(null)
     private var externalShare by mutableStateOf<Intent?>(null)
 
@@ -41,6 +42,7 @@ class MainActivity : ComponentActivity() {
                     shareIntent = externalShare,
                     onShareIntentConsumed = { externalShare = null },
                     localRuntimeManager = localRuntimeManager,
+                    appUpdater = appUpdater,
                 )
             }
         }
@@ -52,6 +54,16 @@ class MainActivity : ComponentActivity() {
         pairingLink = intent.dataString.takeIf(::isPairLink)
         externalShare = intent.takeIf(::isShareIntent)?.let(::copyShareIntent)
         intent.data = null
+    }
+
+    override fun onStart() {
+        super.onStart()
+        model.setForegroundActive(true)
+    }
+
+    override fun onStop() {
+        model.setForegroundActive(false)
+        super.onStop()
     }
 
     override fun onResume() {

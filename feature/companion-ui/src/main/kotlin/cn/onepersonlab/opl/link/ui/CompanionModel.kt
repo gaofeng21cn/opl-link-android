@@ -29,6 +29,8 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         private set
     var selectedHarness by mutableStateOf<Harness?>(null)
         private set
+    var selectedFilterId by mutableStateOf<String?>(null)
+        private set
     val harness: Harness? get() = selectedHarness
     var target by mutableStateOf<Target?>(null)
         private set
@@ -73,6 +75,13 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
     private var evidenceTicker: Job? = null
     private var connectJob: Job? = null
     private var scrollKey = 0
+    private var foregroundActive = true
+    private var transientListFailures = 0
+    private var transientPendingFailures = 0
+    private val memorySnapshots = object : LinkedHashMap<String, JsonValue.Object>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, JsonValue.Object>?): Boolean =
+            size > MAX_MEMORY_SNAPSHOTS
+    }
     private val networkObserver = repo.observeNetwork(::onNetworkChanged)
 
     private data class Uncertain(val method: String, val requestId: String, val at: Long)
@@ -156,6 +165,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         connections.remove(key)?.close()
         readers.remove(key)?.cancel()
         caches.remove(key)
+        clearMemorySnapshots(key)
         uncertain.remove(key)
         viewModelScope.launch {
             runCatching { withContext(Dispatchers.IO) { repo.forget(key) } }
@@ -170,6 +180,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         connections.remove(key)?.close()
         readers.remove(key)?.cancel()
         caches.remove(key)
+        clearMemorySnapshots(key)
         if (selectedHost?.key == key) resetSelection()
     }
 
@@ -179,6 +190,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         connections.values.forEach(Closeable::close)
         readers.clear()
         connections.clear()
+        synchronized(memorySnapshots) { memorySnapshots.clear() }
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) { repo.account.signOut() }
@@ -204,8 +216,11 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         evidenceTicker?.cancel()
         selectedHost = host
         selectedHarness = null
+        selectedFilterId = null
         target = null
         showArchived = false
+        transientListFailures = 0
+        transientPendingFailures = 0
         connection = null
         transportEvidence = null
         capabilities = null
@@ -221,12 +236,45 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         connect(host)
     }
 
+    fun selectFilter(filterId: String?) {
+        val host = selectedHost ?: return
+        if (selectedFilterId == filterId && selectedHarness == null && target?.thread == null) return
+        if (filterId == null) {
+            releaseIdleThread(target)
+            saveDraft()
+            generation++
+            selectedFilterId = null
+            selectedHarness = null
+            target = null
+            detail = null
+            draft = ""
+            pending = emptyList()
+            canConfirm = false
+            threadLockedConflict = false
+            listThreads()
+            return
+        }
+        val candidates = harnesses.filter { it.filterId == filterId }
+        val chosen = candidates.firstOrNull { it.online && it.writable }
+            ?: candidates.firstOrNull { it.online }
+            ?: candidates.firstOrNull()
+        selectedFilterId = filterId
+        if (chosen != null) {
+            selectHarness(chosen)
+        } else {
+            selectedHarness = null
+            target = Target(host.key, filterId, null)
+            listThreads()
+        }
+    }
+
     fun selectHarness(harness: Harness) {
         val host = selectedHost ?: return
-        if (selectedHarness?.id == harness.id && target?.thread == null) return
+        if (selectedHarness?.id == harness.id && selectedFilterId == harness.filterId && target?.thread == null) return
         releaseIdleThread(target)
         saveDraft()
         generation++
+        selectedFilterId = harness.filterId
         selectedHarness = harness
         target = Target(host.key, harness.id, null)
         detail = null
@@ -254,14 +302,18 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         saveDraft()
         generation++
         selectedHarness = harnesses.singleOrNull { it.id == thread.harnessId }
+        selectedFilterId = selectedHarness?.filterId ?: Harness.canonicalFilterId(thread.harnessId)
         target = Target(host.key, thread.harnessId, thread.canonicalThreadId)
-        detail = null
+        val cachedMemory = readMemorySnapshot(host.key, thread.harnessId, thread.canonicalThreadId)
+        detail = cachedMemory?.let { runCatching { CanonicalThread.decode(it) }.getOrNull() }
         unknown = isUncertain(host.key)
         canConfirm = false
         threadLockedConflict = false
         draft = ""
         scrollKey++
-        loadCachedThread(host.key, thread.harnessId, thread.canonicalThreadId, generation)
+        if (detail == null) {
+            loadCachedThread(host.key, thread.harnessId, thread.canonicalThreadId, generation)
+        }
         loadDraft()
         refreshThread()
         listPending()
@@ -280,9 +332,10 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
             threadLockedConflict = false
             scrollKey++
             loadDraft()
-        } else if (selectedHarness != null) {
+        } else if (selectedHarness != null || selectedFilterId != null) {
             saveDraft()
             generation++
+            selectedFilterId = null
             selectedHarness = null
             target = null
             detail = null
@@ -617,6 +670,26 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         }
     }
 
+    fun setForegroundActive(active: Boolean) {
+        if (foregroundActive == active) return
+        foregroundActive = active
+        if (!active) {
+            evidenceTicker?.cancel()
+            evidenceTicker = null
+        } else {
+            val host = selectedHost
+            val conn = connection
+            if (host != null && conn != null) {
+                sampleTransportEvidence()
+                startEvidenceTicker(host, conn, generation)
+            }
+        }
+    }
+
+    fun dismissStatus() {
+        status = null
+    }
+
     private fun sampleTransportEvidence() {
         val active = connection
         transportEvidence = if (active == null || selectedHost?.key == LinkRepository.LOCAL_HOST_KEY) null else active.evidence()
@@ -624,14 +697,14 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
 
     private fun startEvidenceTicker(host: HostRef, active: HostConnection, run: Long) {
         evidenceTicker?.cancel()
-        if (host.key == LinkRepository.LOCAL_HOST_KEY) {
-            transportEvidence = null
+        if (!foregroundActive || host.key == LinkRepository.LOCAL_HOST_KEY) {
+            if (host.key == LinkRepository.LOCAL_HOST_KEY) transportEvidence = null
             return
         }
         evidenceTicker = viewModelScope.launch {
-            while (run == generation && connection === active && selectedHost?.key == host.key) {
+            while (foregroundActive && run == generation && connection === active && selectedHost?.key == host.key) {
                 transportEvidence = active.evidence()
-                delay(2_000)
+                delay(5_000)
             }
         }
     }
@@ -658,8 +731,12 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
                 if (!requestedArchived) {
                     withContext(Dispatchers.IO) { cache(host.key).saveDirectory(result) }
                 }
+                transientListFailures = 0
+                if (status?.startsWith("读取电脑对话") == true || status?.startsWith("已连接") == true) {
+                    status = null
+                }
                 threads = CanonicalDirectory.decode(result).filter {
-                    it.archived == requestedArchived && (groupKey == null || harnessGroupKey(it.harnessId) == groupKey)
+                    it.archived == requestedArchived && (groupKey == null || Harness.canonicalFilterId(it.harnessId) == groupKey)
                 }
                 loading = false
                 if (unknown && target?.thread == null) canConfirm = true
@@ -668,7 +745,10 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
             } catch (_: Exception) {
                 if (run == generation) {
                     loading = false
-                    status = "读取电脑对话列表失败。"
+                    transientListFailures++
+                    if (transientListFailures >= 3 || threads.isEmpty()) {
+                        status = "读取电脑对话列表失败。"
+                    }
                 }
             }
         }
@@ -684,13 +764,15 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         viewModelScope.launch {
             try {
                 val snapshot = withContext(Dispatchers.IO) {
-                    val previous = cache(activeTarget.host).thread(activeTarget.harness, threadId)
+                    val previous = readMemorySnapshot(activeTarget.host, activeTarget.harness, threadId)
+                        ?: cache(activeTarget.host).thread(activeTarget.harness, threadId)
                     cache(activeTarget.host).refresh(
                         activeTarget.harness, threadId, previous, caps.legacyStudio,
                         windowed = !caps.legacyStudio || "readThreadWindow" in selectedHarness?.capabilities.orEmpty(),
                     ) { query -> active.invoke(LinkInvokeMethod.readThread, query) }
                 }
                 if (run != generation || active !== connection) return@launch
+                writeMemorySnapshot(activeTarget.host, activeTarget.harness, threadId, snapshot)
                 detail = CanonicalThread.decode(snapshot)
                 canConfirm = true
                 unknown = isUncertain(activeTarget.host)
@@ -719,12 +801,18 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
                     ))
                 }
                 if (run != generation || active !== connection) return@launch
+                transientPendingFailures = 0
                 pending = arrayValues(response).filter {
                     (it["harnessId"]?.string ?: if (active.capabilities.legacyStudio) "codex" else "") == harness.id &&
                         (target?.thread == null || it["params"]?.get("threadId")?.string == target?.thread)
                 }
             } catch (_: Exception) {
-                if (run == generation) status = "读取电脑待处理请求失败。"
+                if (run == generation) {
+                    transientPendingFailures++
+                    if (transientPendingFailures >= 3) {
+                        status = "读取电脑待处理请求失败。"
+                    }
+                }
             }
         }
     }
@@ -732,11 +820,28 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
     private fun loadCachedThread(host: String, harness: String, thread: String, run: Long) {
         viewModelScope.launch {
             val cached = withContext(Dispatchers.IO) { cache(host).thread(harness, thread) }
+            if (cached != null) writeMemorySnapshot(host, harness, thread, cached)
             if (run == generation && detail == null && cached != null) {
                 detail = runCatching { CanonicalThread.decode(cached) }.getOrNull()
             }
         }
     }
+
+    private fun readMemorySnapshot(host: String, harness: String, thread: String): JsonValue.Object? =
+        synchronized(memorySnapshots) { memorySnapshots[snapshotMemoryKey(host, harness, thread)] }
+
+    private fun writeMemorySnapshot(host: String, harness: String, thread: String, value: JsonValue.Object) {
+        synchronized(memorySnapshots) { memorySnapshots[snapshotMemoryKey(host, harness, thread)] = value }
+    }
+
+    private fun clearMemorySnapshots(host: String) {
+        val prefix = "$host\u0000"
+        synchronized(memorySnapshots) {
+            memorySnapshots.keys.removeIf { it.startsWith(prefix) }
+        }
+    }
+
+    private fun snapshotMemoryKey(host: String, harness: String, thread: String) = "$host\u0000$harness\u0000$thread"
 
     private fun startReader(host: HostRef, active: HostConnection) {
         readers.remove(host.key)?.cancel()
@@ -972,6 +1077,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         evidenceTicker?.cancel()
         selectedHost = null
         selectedHarness = null
+        selectedFilterId = null
         target = null
         connection = null
         capabilities = null
@@ -984,9 +1090,15 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         canConfirm = false
         threadLockedConflict = false
         showArchived = false
+        transientListFailures = 0
+        transientPendingFailures = 0
         transportEvidence = null
         loading = false
         status = null
+    }
+
+    private companion object {
+        const val MAX_MEMORY_SNAPSHOTS = 24
     }
 
     override fun onCleared() {

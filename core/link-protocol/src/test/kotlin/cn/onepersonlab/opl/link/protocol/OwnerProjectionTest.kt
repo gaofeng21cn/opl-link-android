@@ -194,4 +194,27 @@ class OwnerProjectionTest {
         assertFalse(readOnlyDesktop.supports(LinkInvokeMethod.startTurn, decoded[1]))
         assertFalse(readOnlyDesktop.supports(LinkInvokeMethod.renameThread, decoded[1]))
     }
+
+    @Test
+    fun canonicalDirectorySortsThreadsStablyAndResolvesCanonicalHarnessNames() {
+        val decoded = CanonicalDirectory.decode(json("""
+            {"data":[
+              {"id":"t-b","name":"Older","cwd":"/p1","updatedAt":100},
+              {"id":"t-a","name":"Tie B","cwd":"/p1","updatedAt":200},
+              {"id":"t-c","name":"Tie A","cwd":"/p1","updatedAt":200},
+              {"id":"t-temp","name":"Temp","updatedAt":999}
+            ]}
+        """.trimIndent()))
+        assertEquals(listOf("t-temp", "t-a", "t-c", "t-b"), decoded.map(CanonicalThread::canonicalThreadId))
+        val groupedKeys = CanonicalDirectory.group(decoded).keys.toList()
+        assertEquals(listOf(ProjectIdentity.Workspace("/p1"), ProjectIdentity.Temporary), groupedKeys)
+
+        assertEquals("Claude Code", Harness.canonicalDisplayName("claude"))
+        assertEquals("DeepSeek Harness", Harness.canonicalDisplayName("dsh"))
+        assertEquals("Antigravity", Harness.canonicalDisplayName("antigravity-cli"))
+        assertEquals("Antigravity CLI", Harness.executionDisplayName("antigravity-cli"))
+        assertEquals("Antigravity 桌面版", Harness.executionDisplayName("antigravity-desktop"))
+        assertTrue(Harness.filterSortRank("codex") < Harness.filterSortRank("claude"))
+        assertTrue(Harness.filterSortRank("claude") < Harness.filterSortRank("antigravity"))
+    }
 }

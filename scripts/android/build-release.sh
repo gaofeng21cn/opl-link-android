@@ -42,6 +42,13 @@ export OPL_ANDROID_RELEASE_KEY_PASSWORD="$key_password"
 unset store_password key_password
 trap 'unset OPL_ANDROID_RELEASE_STORE_PASSWORD OPL_ANDROID_RELEASE_KEY_PASSWORD' EXIT
 
-./gradlew :app:assembleBaseRelease
-apk=app/build/outputs/apk/base/release/app-base-release.apk
-python3 scripts/android/check-apk.py --release-certificate "$OPL_ANDROID_RELEASE_CERT_SHA256" "$apk"
+./gradlew :app:assembleBaseRelease :app:assembleLocalHostRelease
+base_apk=app/build/outputs/apk/base/release/app-base-release.apk
+local_apk=app/build/outputs/apk/localHost/release/app-localHost-release.apk
+python3 scripts/android/check-apk.py --release-certificate "$OPL_ANDROID_RELEASE_CERT_SHA256" "$base_apk"
+python3 scripts/android/check-apk.py --release-certificate "$OPL_ANDROID_RELEASE_CERT_SHA256" "$local_apk"
+{
+  shasum -a 256 "$base_apk" | awk -v name="$(basename "$base_apk")" '{print $1 "  " name}'
+  shasum -a 256 "$local_apk" | awk -v name="$(basename "$local_apk")" '{print $1 "  " name}'
+} > app/build/outputs/apk/SHA256SUMS.txt
+cat app/build/outputs/apk/SHA256SUMS.txt

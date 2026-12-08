@@ -8,10 +8,12 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import cn.onepersonlab.opl.link.runtime.LocalRuntimeOwner
@@ -28,6 +30,8 @@ class LocalRuntimeForegroundService : Service() {
     }
     @Volatile private var finishing = false
     @Volatile private var healthCheckStarted = false
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -37,7 +41,10 @@ class LocalRuntimeForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> stopFromNotification(startId)
-            ACTION_RUNNING -> updateNotification("本机 OPL App 正在运行")
+            ACTION_RUNNING -> {
+                acquireLocks()
+                updateNotification("本机 OPL App 正在运行")
+            }
             ACTION_FINISH -> finishForegroundService(startId)
             ACTION_START, null -> startForegroundNotification()
         }
@@ -47,12 +54,14 @@ class LocalRuntimeForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onTimeout(startId: Int, foregroundServiceType: Int) {
+        releaseLocks()
         stopRuntimeSynchronously()
         finishForegroundService(startId)
     }
 
     override fun onDestroy() {
         worker.shutdownNow()
+        releaseLocks()
         if (!finishing && LocalRuntimeOwner.manager(this).snapshot().status == LocalRuntimeStatus.RUNNING) {
             // Service destruction outside the explicit stop path must also end the child process.
             Thread({ stopRuntimeSynchronously() }, "opl-local-runtime-service-cleanup").apply {
@@ -125,12 +134,50 @@ class LocalRuntimeForegroundService : Service() {
     }
 
     private fun stopRuntimeSynchronously() {
+        releaseLocks()
         runCatching { LocalRuntimeOwner.manager(this).stop() }
         (application as? LinkApplication)?.repository?.deactivateLocalHost()
     }
 
+    @Synchronized
+    private fun acquireLocks() {
+        if (wakeLock?.isHeld != true) {
+            runCatching {
+                val pm = getSystemService(PowerManager::class.java)
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "opl-link:local-runtime").apply {
+                    setReferenceCounted(false)
+                    acquire(6 * 60 * 60 * 1000L)
+                }
+            }
+        }
+        if (wifiLock?.isHeld != true) {
+            runCatching {
+                val wm = applicationContext.getSystemService(WifiManager::class.java)
+                val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                } else {
+                    @Suppress("DEPRECATION")
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                }
+                wifiLock = wm.createWifiLock(mode, "opl-link:local-runtime-wifi").apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+            }
+        }
+    }
+
+    @Synchronized
+    private fun releaseLocks() {
+        runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
+        wakeLock = null
+        runCatching { if (wifiLock?.isHeld == true) wifiLock?.release() }
+        wifiLock = null
+    }
+
     private fun finishForegroundService(startId: Int) {
         finishing = true
+        releaseLocks()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         if (startId > 0) stopSelfResult(startId) else stopSelf()
     }

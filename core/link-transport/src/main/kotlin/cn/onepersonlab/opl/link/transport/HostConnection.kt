@@ -43,7 +43,7 @@ class HostConnection private constructor(
     internal fun claim(code: String?): PairedHost {
         val currentHost = host ?: throw IllegalStateException("本机 Host 不支持远程配对")
         val value = json(if (code == null) "account/claim" else "claim",
-            obj("deviceName" to str("OPL Link Android"), "code" to code?.let(::str)))
+            obj("deviceName" to str(LinkRepository.resolvedDeviceName()), "code" to code?.let(::str)))
         require(value.text("schema") == LinkInvokeRequest.SCHEMA)
         val owner = value["host"] ?: throw WireException("Missing Host")
         require(value["device"]?.text("id")?.isNotBlank() == true)
