@@ -138,6 +138,43 @@ object LocalStudioLinkAuthorization {
         return LocalRemotePairing(link = link, fingerprint = fingerprint, expiresAtMillis = expiresAtMillis)
     }
 
+    fun loginGatewayAccount(
+        port: Int,
+        password: String,
+        email: String,
+        accountPassword: String,
+    ): LocalRemoteAccessStatus {
+        require(email.isNotBlank() && accountPassword.isNotEmpty()) { "请输入 OPL 账号邮箱与密码。" }
+        val origin = "http://127.0.0.1:$port"
+        val session = loginWebSession(port, password)
+        val headers = mapOf("cookie" to session.cookie, "x-csrf-token" to session.csrf)
+        val response = request(
+            origin = origin,
+            path = "/api/opl-runtime/gateway-account-login",
+            method = "POST",
+            headers = headers,
+            body = jsonObject("email" to jsonString(email.trim()), "password" to jsonString(accountPassword)),
+            readTimeoutMs = 30_000,
+        )
+        require(response.status == 200) {
+            val detail = runCatching { response.json()["error"]?.get("message")?.string }.getOrNull()
+            detail ?: "本机节点登录 OPL 账号失败（HTTP ${response.status}）。"
+        }
+        val payload = runCatching { response.json() }.getOrNull()
+        val ok = payload?.get("ok")?.boolean == true || payload?.get("stateRefreshRequired")?.boolean == true
+        require(ok) {
+            payload?.get("error")?.get("message")?.string
+                ?: payload?.get("message")?.string
+                ?: "本机节点未能完成 OPL 账号登录。"
+        }
+        var status = readRemoteAccess(port, password)
+        if (status.reasonCode == "account_required") {
+            Thread.sleep(1_500)
+            status = readRemoteAccess(port, password)
+        }
+        return status
+    }
+
     private fun parseRemoteDevices(value: JsonValue): LocalRemoteAccessStatus {
         val devices = (value["devices"] as? JsonValue.Array)?.values?.size ?: 0
         val internet = value["internet"]
@@ -187,6 +224,7 @@ object LocalStudioLinkAuthorization {
         method: String,
         headers: Map<String, String> = emptyMap(),
         body: JsonValue.Object? = null,
+        readTimeoutMs: Int = 10_000,
     ): Response {
         require(path in API_PATHS || path.matches(DEVICE_PATH))
         require(method in setOf("GET", "POST", "DELETE"))
@@ -195,7 +233,7 @@ object LocalStudioLinkAuthorization {
             uri.rawUserInfo == null && uri.rawPath.isEmpty() && uri.rawQuery == null && uri.rawFragment == null)
         val connection = (URL(origin + path).openConnection(Proxy.NO_PROXY) as HttpURLConnection).apply {
             connectTimeout = 3_000
-            readTimeout = 10_000
+            readTimeout = readTimeoutMs
             instanceFollowRedirects = false
             requestMethod = method
             setRequestProperty("accept", "application/json")
@@ -236,7 +274,7 @@ object LocalStudioLinkAuthorization {
         "/api/auth/login", "/api/link/bootstrap", "/api/link/pair", "/api/link/claim",
         "/api/link-management/devices", "/api/link-management/enable",
         "/api/link-management/disable", "/api/link-management/reconnect",
-        "/api/link-management/pair",
+        "/api/link-management/pair", "/api/opl-runtime/gateway-account-login",
     )
     private val DEVICE_PATH = Regex("/api/link/devices/[0-9a-fA-F-]{36}")
     private val UUID_PATTERN = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")

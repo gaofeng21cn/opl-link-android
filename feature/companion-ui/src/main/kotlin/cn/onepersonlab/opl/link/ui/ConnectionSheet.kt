@@ -94,6 +94,7 @@ internal fun ConnectionSheet(
     onRemoved: (String) -> Unit,
     onSignOut: () -> Unit,
     dismiss: () -> Unit,
+    onSyncLocalGateway: (suspend (String, String) -> Result<Unit>)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -163,8 +164,11 @@ internal fun ConnectionSheet(
         if (hosts.isEmpty()) feedback = "账号下尚无电脑，请在电脑上开启 OPL Link 访问。"
     }
     LaunchedEffect(profile?.id) {
-        hosts = emptyList()
-        if (profile != null && !showPair) discover()
+        if (profile == null) {
+            hosts = emptyList()
+        } else if (!showPair && hosts.isEmpty() && !busy) {
+            discover()
+        }
     }
 
     var captureFile by remember { mutableStateOf<File?>(null) }
@@ -300,11 +304,24 @@ internal fun ConnectionSheet(
                             label = { Text("密码") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                             visualTransformation = PasswordVisualTransformation())
                         Button(enabled = !busy && email.isNotBlank() && password.isNotEmpty(), onClick = {
+                            val submittedEmail = email.trim()
+                            val submittedPassword = password
                             launchWork("登录失败，请核对账号、密码和网络连接。") {
-                                val result = withContext(Dispatchers.IO) { account.login(email.trim(), password) }
+                                val result = withContext(Dispatchers.IO) { account.login(submittedEmail, submittedPassword) }
                                 password = ""
                                 when (result) {
-                                    is GatewayLoginResult.SignedIn -> profile = result.profile
+                                    is GatewayLoginResult.SignedIn -> {
+                                        val syncMessage = onSyncLocalGateway?.let { sync ->
+                                            withContext(Dispatchers.IO) { sync(submittedEmail, submittedPassword) }.fold(
+                                                onSuccess = { "已同步登录本机 OPL 节点并更新模型与远程状态。" },
+                                                onFailure = { err -> "远程已登录；本机节点同步未完成：${err.message ?: err::class.java.simpleName}" },
+                                            )
+                                        }
+                                        val discovered = withContext(Dispatchers.IO) { runCatching { account.hosts() }.getOrDefault(emptyList()) }
+                                        hosts = discovered
+                                        profile = result.profile
+                                        feedback = syncMessage ?: if (discovered.isEmpty()) "账号下尚无电脑，请在电脑上开启 OPL Link 访问。" else null
+                                    }
                                     GatewayLoginResult.VerificationRequired -> verifying = true
                                 }
                             }

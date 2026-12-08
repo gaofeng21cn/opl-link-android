@@ -8,6 +8,8 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
+import java.net.URLDecoder
+import java.net.URLEncoder
 import java.util.Locale
 
 data class RuntimeOnlineCandidate(
@@ -24,11 +26,14 @@ data class RuntimeOnlineCandidate(
  * the Linux ARM64 Studio runtime directly from GitHub Releases without needing USB.
  */
 object RuntimeOnlineUpdater {
-    private val RELEASE_APIS = listOf(
-        "https://api.github.com/repos/gaofeng21cn/opl-link-android/releases?per_page=10",
-        "https://api.github.com/repos/gaofeng21cn/opl-studio/releases?per_page=10",
-        "https://api.github.com/repos/gaofeng21cn/opl-link/releases?per_page=10",
+    private val REPOS = listOf(
+        "gaofeng21cn/opl-link-android",
+        "gaofeng21cn/opl-studio",
+        "gaofeng21cn/opl-link",
     )
+    private val RELEASE_APIS = REPOS.map {
+        "https://api.github.com/repos/$it/releases?per_page=10"
+    }
     private val ALLOWED_HOSTS = setOf(
         "api.github.com",
         "github.com",
@@ -36,54 +41,127 @@ object RuntimeOnlineUpdater {
         "release-assets.githubusercontent.com",
     )
     private const val MAX_API_BYTES = 2 * 1024 * 1024
+    private const val MAX_WEB_BYTES = 256 * 1024
     private const val MAX_MANIFEST_BYTES = 64 * 1024
     private const val MAX_SIGNATURE_BYTES = 16 * 1024
 
     fun checkLatest(currentActive: AndroidRuntimeArtifactVerifier.Manifest?): RuntimeOnlineCandidate? {
         var best: RuntimeOnlineCandidate? = null
-        for (apiUrl in RELEASE_APIS) {
-            val releases = runCatching { fetchJsonArray(apiUrl) }.getOrNull() ?: continue
-            for (release in releases) {
-                if (release["draft"]?.boolean == true) continue
-                val tag = release["tag_name"]?.string?.trim().orEmpty()
-                val assets = (release["assets"] as? JsonValue.Array)?.values.orEmpty()
-                val archiveAsset = assets.firstOrNull { asset ->
-                    val name = asset["name"]?.string.orEmpty()
-                    name.startsWith("opl-studio-android-") && name.endsWith("-linux-arm64.tar.gz")
-                } ?: continue
-                val archiveName = archiveAsset["name"]?.string.orEmpty()
-                val manifestAsset = assets.firstOrNull { it["name"]?.string == "$archiveName.json" } ?: continue
-                val sigAsset = assets.firstOrNull { it["name"]?.string == "$archiveName.json.sig" } ?: continue
+        for (repo in REPOS) {
+            val apiUrl = "https://api.github.com/repos/$repo/releases?per_page=10"
+            val releases = runCatching { fetchJsonArray(apiUrl) }.getOrNull()
+            if (releases != null) {
+                for (release in releases) {
+                    if (release["draft"]?.boolean == true) continue
+                    val tag = release["tag_name"]?.string?.trim().orEmpty()
+                    val assets = (release["assets"] as? JsonValue.Array)?.values.orEmpty()
+                    val archiveAsset = assets.firstOrNull { asset ->
+                        val name = asset["name"]?.string.orEmpty()
+                        name.startsWith("opl-studio-android-") && name.endsWith("-linux-arm64.tar.gz")
+                    } ?: continue
+                    val archiveName = archiveAsset["name"]?.string.orEmpty()
+                    val manifestAsset = assets.firstOrNull { it["name"]?.string == "$archiveName.json" } ?: continue
+                    val sigAsset = assets.firstOrNull { it["name"]?.string == "$archiveName.json.sig" } ?: continue
 
-                val archiveUrl = archiveAsset["browser_download_url"]?.string.orEmpty()
-                val manifestUrl = manifestAsset["browser_download_url"]?.string.orEmpty()
-                val sigUrl = sigAsset["browser_download_url"]?.string.orEmpty()
-                if (!isAllowlistedUrl(archiveUrl) || !isAllowlistedUrl(manifestUrl) || !isAllowlistedUrl(sigUrl)) {
-                    continue
+                    val archiveUrl = archiveAsset["browser_download_url"]?.string.orEmpty()
+                    val manifestUrl = manifestAsset["browser_download_url"]?.string.orEmpty()
+                    val sigUrl = sigAsset["browser_download_url"]?.string.orEmpty()
+                    val candidate = verifyCandidateUrls(tag, archiveUrl, manifestUrl, sigUrl, currentActive) ?: continue
+                    if (best == null || compareStudioVersion(candidate.manifest.studioVersion, best.manifest.studioVersion) > 0) {
+                        best = candidate
+                    }
                 }
-
-                val candidate = runCatching {
-                    val manifestBytes = fetchBytes(manifestUrl, MAX_MANIFEST_BYTES)
-                    val sigBytes = fetchBytes(sigUrl, MAX_SIGNATURE_BYTES)
-                    val parsed = AndroidRuntimeArtifactVerifier.verifySignedManifest(manifestBytes, sigBytes)
-                    val installedSame = currentActive != null &&
-                        currentActive.artifactSha256 == parsed.artifactSha256
-                    RuntimeOnlineCandidate(
-                        tag = tag,
-                        manifest = parsed,
-                        manifestBytes = manifestBytes,
-                        signatureBytes = sigBytes,
-                        archiveUrl = archiveUrl,
-                        alreadyInstalled = installedSame,
-                    )
-                }.getOrNull() ?: continue
-
-                if (best == null || compareStudioVersion(candidate.manifest.studioVersion, best.manifest.studioVersion) > 0) {
+            } else {
+                val candidate = runCatching { checkRepoViaAtom(repo, currentActive) }.getOrNull()
+                if (candidate != null && (best == null || compareStudioVersion(candidate.manifest.studioVersion, best.manifest.studioVersion) > 0)) {
                     best = candidate
                 }
             }
         }
         return best
+    }
+
+    private fun checkRepoViaAtom(
+        repo: String,
+        currentActive: AndroidRuntimeArtifactVerifier.Manifest?,
+    ): RuntimeOnlineCandidate? {
+        val atomXml = fetchBytes(
+            "https://github.com/$repo/releases.atom",
+            MAX_WEB_BYTES,
+            accept = "application/atom+xml, application/xml, text/xml",
+        ).toString(Charsets.UTF_8)
+        val allTags = parseAtomReleaseTags(atomXml, repo)
+        val prioritized = (allTags.filter { it.contains("runtime", ignoreCase = true) } + allTags)
+            .distinct()
+            .take(8)
+        var best: RuntimeOnlineCandidate? = null
+        for (tag in prioritized) {
+            val html = runCatching {
+                fetchBytes("https://github.com/$repo/releases/expanded_assets/$tag", MAX_WEB_BYTES, accept = "text/html")
+                    .toString(Charsets.UTF_8)
+            }.getOrNull() ?: continue
+            val names = parseExpandedAssetNames(html, repo, tag)
+            val archiveName = names.firstOrNull {
+                it.startsWith("opl-studio-android-") && it.endsWith("-linux-arm64.tar.gz")
+            } ?: continue
+            if ("$archiveName.json" !in names || "$archiveName.json.sig" !in names) continue
+            val base = "https://github.com/$repo/releases/download/$tag"
+            val candidate = verifyCandidateUrls(
+                tag = tag,
+                archiveUrl = "$base/$archiveName",
+                manifestUrl = "$base/$archiveName.json",
+                sigUrl = "$base/$archiveName.json.sig",
+                currentActive = currentActive,
+            ) ?: continue
+            if (best == null || compareStudioVersion(candidate.manifest.studioVersion, best.manifest.studioVersion) > 0) {
+                best = candidate
+            }
+        }
+        return best
+    }
+
+    private fun verifyCandidateUrls(
+        tag: String,
+        archiveUrl: String,
+        manifestUrl: String,
+        sigUrl: String,
+        currentActive: AndroidRuntimeArtifactVerifier.Manifest?,
+    ): RuntimeOnlineCandidate? {
+        if (!isAllowlistedUrl(archiveUrl) || !isAllowlistedUrl(manifestUrl) || !isAllowlistedUrl(sigUrl)) {
+            return null
+        }
+        return runCatching {
+            val manifestBytes = fetchBytes(manifestUrl, MAX_MANIFEST_BYTES)
+            val sigBytes = fetchBytes(sigUrl, MAX_SIGNATURE_BYTES)
+            val parsed = AndroidRuntimeArtifactVerifier.verifySignedManifest(manifestBytes, sigBytes)
+            val installedSame = currentActive != null && currentActive.artifactSha256 == parsed.artifactSha256
+            RuntimeOnlineCandidate(
+                tag = tag,
+                manifest = parsed,
+                manifestBytes = manifestBytes,
+                signatureBytes = sigBytes,
+                archiveUrl = archiveUrl,
+                alreadyInstalled = installedSame,
+            )
+        }.getOrNull()
+    }
+
+    internal fun parseAtomReleaseTags(xml: String, repo: String): List<String> {
+        val pattern = Regex("/${Regex.escape(repo)}/releases/tag/([^\"<\\s?#]+)")
+        return pattern.findAll(xml).mapNotNull { match ->
+            runCatching { URLDecoder.decode(match.groupValues[1], "UTF-8").trim() }.getOrNull()
+                ?.takeIf { it.isNotEmpty() }
+        }.distinct().toList()
+    }
+
+    internal fun parseExpandedAssetNames(html: String, repo: String, tag: String): Set<String> {
+        val encodedTag = URLEncoder.encode(tag, "UTF-8").replace("+", "%20")
+        val tagPattern = "(?:${Regex.escape(tag)}|${Regex.escape(encodedTag)})"
+        val pattern = Regex("/${Regex.escape(repo)}/releases/download/$tagPattern/([^\"<\\s?#]+)")
+        return pattern.findAll(html).mapNotNull { match ->
+            runCatching { URLDecoder.decode(match.groupValues[1], "UTF-8").trim() }.getOrNull()
+                ?.takeIf { it.isNotEmpty() }
+        }.toSet()
     }
 
     fun downloadAndInstall(

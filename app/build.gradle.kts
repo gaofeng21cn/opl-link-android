@@ -21,8 +21,8 @@ android {
         applicationId = "cn.onepersonlab.opl.link"
         minSdk = 29
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.3.0-beta.2"
+        versionCode = 7
+        versionName = "0.3.0-beta.3"
         ndk.abiFilters += "arm64-v8a"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

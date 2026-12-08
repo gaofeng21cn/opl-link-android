@@ -14,6 +14,7 @@ import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.net.URLDecoder
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.TimeUnit
@@ -138,55 +139,64 @@ class AppUpdater internal constructor(
         var latestTagSeen: String? = null
         var succeededAny = false
         var lastError: Throwable? = null
-        for (apiUrl in RELEASES_API_URLS) {
-            val releases = try {
-                val request = Request.Builder()
-                    .url(apiUrl)
-                    .header("Accept", "application/vnd.github+json")
-                    .header("X-GitHub-Api-Version", "2022-11-28")
-                    .header("User-Agent", "opl-link-android/$currentVersionName")
-                    .build()
-                val body = http.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) throw IOException("检查更新失败（HTTP ${response.code}）。")
-                    val source = response.body?.source() ?: throw IOException("更新服务响应为空。")
-                    if (source.request(MAX_API_BYTES + 1L)) throw IOException("更新元数据超出大小限制。")
-                    source.readByteArray()
-                }
+        for (repo in REPOS) {
+            val apiUrl = "https://api.github.com/repos/$repo/releases?per_page=15"
+            val apiResult = runCatching {
+                val body = fetchAllowlistedBytes(
+                    url = apiUrl,
+                    accept = "application/vnd.github+json",
+                    apiHeaders = true,
+                    limitBytes = MAX_API_BYTES,
+                    errorPrefix = "检查更新失败",
+                )
                 val decoded = RemoteWire.decode(body, MAX_API_BYTES)
                 (decoded as? JsonValue.Array)?.values ?: throw IOException("更新目录格式无效。")
-            } catch (error: Throwable) {
-                lastError = error
-                continue
             }
-            succeededAny = true
-            for (entry in releases) {
-                if (entry["draft"]?.boolean == true) continue
-                val prerelease = entry["prerelease"]?.boolean == true
-                if (!includePrereleases && prerelease) continue
-                val tag = entry["tag_name"]?.string?.trim().orEmpty()
-                val semVer = SemVer.parse(tag) ?: continue
-                if (latestTagSeen == null) latestTagSeen = tag
-                val assetList = (entry["assets"] as? JsonValue.Array)?.values.orEmpty()
-                val targetAsset = assetList.firstOrNull { it["name"]?.string == expectedAsset } ?: continue
-                val downloadUrl = targetAsset["browser_download_url"]?.string.orEmpty()
-                if (runCatching { requireAllowlistedHttpsUrl(downloadUrl) }.isFailure) continue
-                val size = (targetAsset["size"] as? JsonValue.Number)?.value?.toLong() ?: 0L
-                if (size <= 0L || size > MAX_APK_BYTES) continue
-                val digest = parseSha256Digest(targetAsset["digest"]?.string)
-                    ?: findChecksumFromAssetList(http, assetList, expectedAsset)
-                val info = AppReleaseInfo(
-                    tag = tag,
-                    version = "${semVer.major}.${semVer.minor}.${semVer.patch}" +
-                        (semVer.preTag?.let { "-$it" + (semVer.preNumber?.let { n -> ".$n" } ?: "") } ?: ""),
-                    assetName = expectedAsset,
-                    downloadUrl = downloadUrl,
-                    sizeBytes = size,
-                    expectedSha256 = digest,
-                    notes = entry["body"]?.string.orEmpty().trim(),
-                    prerelease = prerelease,
-                )
-                if (best == null || semVer > best.first) {
-                    best = semVer to info
+            if (apiResult.isSuccess) {
+                succeededAny = true
+                for (entry in apiResult.getOrThrow()) {
+                    if (entry["draft"]?.boolean == true) continue
+                    val prerelease = entry["prerelease"]?.boolean == true
+                    if (!includePrereleases && prerelease) continue
+                    val tag = entry["tag_name"]?.string?.trim().orEmpty()
+                    val semVer = SemVer.parse(tag) ?: continue
+                    if (latestTagSeen == null) latestTagSeen = tag
+                    val assetList = (entry["assets"] as? JsonValue.Array)?.values.orEmpty()
+                    val targetAsset = assetList.firstOrNull { it["name"]?.string == expectedAsset } ?: continue
+                    val downloadUrl = targetAsset["browser_download_url"]?.string.orEmpty()
+                    if (runCatching { requireAllowlistedHttpsUrl(downloadUrl) }.isFailure) continue
+                    val size = (targetAsset["size"] as? JsonValue.Number)?.value?.toLong() ?: 0L
+                    if (size <= 0L || size > MAX_APK_BYTES) continue
+                    val digest = parseSha256Digest(targetAsset["digest"]?.string)
+                        ?: findChecksumFromAssetList(http, assetList, expectedAsset)
+                    val info = AppReleaseInfo(
+                        tag = tag,
+                        version = formatVersion(semVer),
+                        assetName = expectedAsset,
+                        downloadUrl = downloadUrl,
+                        sizeBytes = size,
+                        expectedSha256 = digest,
+                        notes = entry["body"]?.string.orEmpty().trim(),
+                        prerelease = prerelease,
+                    )
+                    if (best == null || semVer > best.first) {
+                        best = semVer to info
+                    }
+                }
+            } else {
+                lastError = apiResult.exceptionOrNull()
+                val atomResult = runCatching {
+                    checkRepoViaAtom(repo, includePrereleases, expectedAsset)
+                }
+                if (atomResult.isSuccess) {
+                    succeededAny = true
+                    val (seenTag, candidatePair) = atomResult.getOrThrow()
+                    if (latestTagSeen == null && seenTag != null) latestTagSeen = seenTag
+                    if (candidatePair != null && (best == null || candidatePair.first > best.first)) {
+                        best = candidatePair
+                    }
+                } else if (lastError == null) {
+                    lastError = atomResult.exceptionOrNull()
                 }
             }
         }
@@ -197,6 +207,90 @@ class AppUpdater internal constructor(
             AppUpdateCheckResult.UpdateAvailable(currentVersionName, candidate.second)
         } else {
             AppUpdateCheckResult.UpToDate(currentVersionName, candidate.second.tag)
+        }
+    }
+
+    private fun checkRepoViaAtom(
+        repo: String,
+        includePrereleases: Boolean,
+        expectedAsset: String,
+    ): Pair<String?, Pair<SemVer, AppReleaseInfo>?> {
+        val atomUrl = "https://github.com/$repo/releases.atom"
+        val atomXml = fetchAllowlistedBytes(
+            url = atomUrl,
+            accept = "application/atom+xml, application/xml, text/xml",
+            apiHeaders = false,
+            limitBytes = MAX_CHECKSUMS_BYTES,
+            errorPrefix = "检查更新失败",
+        ).toString(Charsets.UTF_8)
+        val tags = parseAtomReleaseTags(atomXml, repo)
+        val parsed = tags.mapNotNull { tag ->
+            val semVer = SemVer.parse(tag) ?: return@mapNotNull null
+            if (!includePrereleases && semVer.preTag != null) return@mapNotNull null
+            semVer to tag
+        }.sortedByDescending { it.first }
+        val latestSeen = parsed.firstOrNull()?.second
+        for ((semVer, tag) in parsed.take(6)) {
+            val expandedUrl = "https://github.com/$repo/releases/expanded_assets/$tag"
+            val html = runCatching {
+                fetchAllowlistedBytes(
+                    url = expandedUrl,
+                    accept = "text/html",
+                    apiHeaders = false,
+                    limitBytes = MAX_CHECKSUMS_BYTES,
+                    errorPrefix = "读取发行资产失败",
+                ).toString(Charsets.UTF_8)
+            }.getOrNull() ?: continue
+            val names = parseExpandedAssetNames(html, repo, tag)
+            if (expectedAsset !in names) continue
+            val downloadUrl = "https://github.com/$repo/releases/download/$tag/$expectedAsset"
+            if (runCatching { requireAllowlistedHttpsUrl(downloadUrl) }.isFailure) continue
+            val sha = if ("SHA256SUMS.txt" in names) {
+                val sumsUrl = "https://github.com/$repo/releases/download/$tag/SHA256SUMS.txt"
+                runCatching {
+                    val text = fetchAllowlistedBytes(
+                        url = sumsUrl,
+                        accept = "text/plain",
+                        apiHeaders = false,
+                        limitBytes = MAX_CHECKSUMS_BYTES,
+                        errorPrefix = "读取校验摘要失败",
+                    ).toString(Charsets.UTF_8)
+                    parseChecksumFromText(text, expectedAsset)
+                }.getOrNull()
+            } else null
+            val info = AppReleaseInfo(
+                tag = tag,
+                version = formatVersion(semVer),
+                assetName = expectedAsset,
+                downloadUrl = downloadUrl,
+                sizeBytes = 0L,
+                expectedSha256 = sha,
+                notes = "",
+                prerelease = semVer.preTag != null,
+            )
+            return latestSeen to (semVer to info)
+        }
+        return latestSeen to null
+    }
+
+    private fun fetchAllowlistedBytes(
+        url: String,
+        accept: String,
+        apiHeaders: Boolean,
+        limitBytes: Int,
+        errorPrefix: String,
+    ): ByteArray {
+        requireAllowlistedHttpsUrl(url)
+        val builder = Request.Builder()
+            .url(url)
+            .header("Accept", accept)
+            .header("User-Agent", "opl-link-android/$currentVersionName")
+        if (apiHeaders) builder.header("X-GitHub-Api-Version", "2022-11-28")
+        return http.newCall(builder.build()).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("$errorPrefix（HTTP ${response.code}）。")
+            val source = response.body?.source() ?: throw IOException("更新服务响应为空。")
+            if (source.request(limitBytes + 1L)) throw IOException("更新元数据超出大小限制。")
+            source.readByteArray()
         }
     }
 
@@ -329,10 +423,13 @@ class AppUpdater internal constructor(
     private fun updatesDir(): File = File(appContext.cacheDir, "updates")
 
     companion object {
-        internal val RELEASES_API_URLS = listOf(
-            "https://api.github.com/repos/gaofeng21cn/opl-link-android/releases?per_page=15",
-            "https://api.github.com/repos/gaofeng21cn/opl-link/releases?per_page=15",
+        internal val REPOS = listOf(
+            "gaofeng21cn/opl-link-android",
+            "gaofeng21cn/opl-link",
         )
+        internal val RELEASES_API_URLS = REPOS.map {
+            "https://api.github.com/repos/$it/releases?per_page=15"
+        }
         internal const val PINNED_RELEASE_CERT_SHA256 =
             "06656ff9f6f32d4e42670b3128391a8f6d5d350057ad816e049114b41923e814"
         private const val MAX_API_BYTES = 2 * 1024 * 1024
@@ -347,6 +444,28 @@ class AppUpdater internal constructor(
 
         internal fun expectedAssetName(flavor: String): String =
             if (flavor == "localHost") "app-localHost-release.apk" else "app-base-release.apk"
+
+        private fun formatVersion(semVer: SemVer): String =
+            "${semVer.major}.${semVer.minor}.${semVer.patch}" +
+                (semVer.preTag?.let { "-$it" + (semVer.preNumber?.let { n -> ".$n" } ?: "") } ?: "")
+
+        internal fun parseAtomReleaseTags(xml: String, repo: String): List<String> {
+            val pattern = Regex("/${Regex.escape(repo)}/releases/tag/([^\"<\\s?#]+)")
+            return pattern.findAll(xml).mapNotNull { match ->
+                runCatching { URLDecoder.decode(match.groupValues[1], "UTF-8").trim() }.getOrNull()
+                    ?.takeIf { it.isNotEmpty() }
+            }.distinct().toList()
+        }
+
+        internal fun parseExpandedAssetNames(html: String, repo: String, tag: String): Set<String> {
+            val encodedTag = java.net.URLEncoder.encode(tag, "UTF-8").replace("+", "%20")
+            val tagPattern = "(?:${Regex.escape(tag)}|${Regex.escape(encodedTag)})"
+            val pattern = Regex("/${Regex.escape(repo)}/releases/download/$tagPattern/([^\"<\\s?#]+)")
+            return pattern.findAll(html).mapNotNull { match ->
+                runCatching { URLDecoder.decode(match.groupValues[1], "UTF-8").trim() }.getOrNull()
+                    ?.takeIf { it.isNotEmpty() }
+            }.toSet()
+        }
 
         internal fun requireAllowlistedHttpsUrl(rawUrl: String) {
             val uri = java.net.URI(rawUrl)

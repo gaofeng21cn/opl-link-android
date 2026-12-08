@@ -27,6 +27,9 @@ interface LocalHostRuntimeManager {
 
     suspend fun createRemotePairing(): Pair<String, String>? = null
 
+    suspend fun loginGatewayAccount(email: String, password: String): Result<Unit> =
+        Result.failure(UnsupportedOperationException("本机运行时未就绪"))
+
     @Composable
     fun Workbench(onClose: () -> Unit, onboarding: Boolean)
 }
