@@ -22,7 +22,7 @@ import kotlinx.coroutines.withContext
 class LocalRuntimeManagerAdapter(context: Context, private val repository: LinkRepository) : LocalHostRuntimeManager {
     private val appContext = context.applicationContext
     private val manager = LocalRuntimeOwner.manager(appContext)
-    private val _state = MutableStateFlow(map(manager.snapshot()))
+    private val _state = MutableStateFlow(mapSnapshot(manager.snapshot(), previous = null))
     @Volatile private var remoteAccess: LocalRemoteAccessStatus? = null
     @Volatile private var onlineCandidate: RuntimeOnlineCandidate? = null
 
@@ -244,26 +244,31 @@ class LocalRuntimeManagerAdapter(context: Context, private val repository: LinkR
     }
 
     private fun map(snapshot: cn.onepersonlab.opl.link.runtime.LocalRuntimeSnapshot): LocalHostRuntimeSnapshot =
-        LocalHostRuntimeSnapshot(
-            status = when (snapshot.status) {
-                cn.onepersonlab.opl.link.runtime.LocalRuntimeStatus.NOT_INSTALLED -> LocalHostRuntimeStatus.NOT_INSTALLED
-                cn.onepersonlab.opl.link.runtime.LocalRuntimeStatus.VERIFIED -> LocalHostRuntimeStatus.VERIFIED
-                cn.onepersonlab.opl.link.runtime.LocalRuntimeStatus.RUNNING -> LocalHostRuntimeStatus.RUNNING
-                cn.onepersonlab.opl.link.runtime.LocalRuntimeStatus.FAILED -> LocalHostRuntimeStatus.FAILED
-            },
-            detail = snapshot.detail,
-            version = snapshot.version,
-            canStart = snapshot.status == cn.onepersonlab.opl.link.runtime.LocalRuntimeStatus.VERIFIED,
-            previousVersion = snapshot.previousVersion,
-            seccompAccelerated = snapshot.seccompAccelerated,
-            remoteStatus = remoteAccess?.status,
-            remoteEnabled = remoteAccess?.enabled == true,
-            remoteReasonCode = remoteAccess?.reasonCode,
-            remoteDeviceCount = remoteAccess?.deviceCount ?: 0,
-            updateProgress = _state.value.updateProgress,
-            updateMessage = _state.value.updateMessage,
-            availableVersion = _state.value.availableVersion,
-        )
+        mapSnapshot(snapshot, _state.value)
+
+    private fun mapSnapshot(
+        snapshot: cn.onepersonlab.opl.link.runtime.LocalRuntimeSnapshot,
+        previous: LocalHostRuntimeSnapshot?,
+    ): LocalHostRuntimeSnapshot = LocalHostRuntimeSnapshot(
+        status = when (snapshot.status) {
+            cn.onepersonlab.opl.link.runtime.LocalRuntimeStatus.NOT_INSTALLED -> LocalHostRuntimeStatus.NOT_INSTALLED
+            cn.onepersonlab.opl.link.runtime.LocalRuntimeStatus.VERIFIED -> LocalHostRuntimeStatus.VERIFIED
+            cn.onepersonlab.opl.link.runtime.LocalRuntimeStatus.RUNNING -> LocalHostRuntimeStatus.RUNNING
+            cn.onepersonlab.opl.link.runtime.LocalRuntimeStatus.FAILED -> LocalHostRuntimeStatus.FAILED
+        },
+        detail = snapshot.detail,
+        version = snapshot.version,
+        canStart = snapshot.status == cn.onepersonlab.opl.link.runtime.LocalRuntimeStatus.VERIFIED,
+        previousVersion = snapshot.previousVersion,
+        seccompAccelerated = snapshot.seccompAccelerated,
+        remoteStatus = remoteAccess?.status,
+        remoteEnabled = remoteAccess?.enabled == true,
+        remoteReasonCode = remoteAccess?.reasonCode,
+        remoteDeviceCount = remoteAccess?.deviceCount ?: 0,
+        updateProgress = previous?.updateProgress,
+        updateMessage = previous?.updateMessage,
+        availableVersion = previous?.availableVersion,
+    )
 
     private fun mapWithExtras(snapshot: LocalHostRuntimeSnapshot): LocalHostRuntimeSnapshot = snapshot.copy(
         remoteStatus = remoteAccess?.status,

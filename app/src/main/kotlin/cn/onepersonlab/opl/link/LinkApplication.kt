@@ -38,6 +38,9 @@ class LinkApplication : Application() {
             Class.forName("cn.onepersonlab.opl.link.LocalRuntimeManagerAdapter")
                 .getConstructor(Context::class.java, LinkRepository::class.java)
                 .newInstance(applicationContext, repository) as LocalHostRuntimeManager
-        }.getOrElse { UnavailableLocalHostRuntimeManager() }
+        }.getOrElse { error ->
+            android.util.Log.e("LinkApplication", "Failed to initialize LocalRuntimeManagerAdapter", error)
+            UnavailableLocalHostRuntimeManager()
+        }
     }
 }

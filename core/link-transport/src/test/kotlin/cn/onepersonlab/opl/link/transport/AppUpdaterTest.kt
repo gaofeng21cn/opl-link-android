@@ -13,10 +13,13 @@ class AppUpdaterTest {
         val v022Beta1 = SemVer.parse("v0.2.2-beta.1")!!
         val v030Beta1 = SemVer.parse("0.3.0-beta.1")!!
         val v030Beta2 = SemVer.parse("v0.3.0-beta.2")!!
+        val v030AndroidBeta2 = SemVer.parse("android-v0.3.0-beta.2")!!
         val v030Stable = SemVer.parse("0.3.0")!!
 
         assertTrue(v030Beta1 > v022Beta1)
         assertTrue(v030Beta2 > v030Beta1)
+        assertEquals(v030Beta2, v030AndroidBeta2)
+        assertTrue(v030AndroidBeta2 > v030Beta1)
         assertTrue(v030Stable > v030Beta2)
         assertFalse(v030Beta1 > v030Beta1)
         assertNull(SemVer.parse("not-a-version"))

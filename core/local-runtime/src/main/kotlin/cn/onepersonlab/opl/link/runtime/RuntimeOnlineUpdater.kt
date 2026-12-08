@@ -25,8 +25,9 @@ data class RuntimeOnlineCandidate(
  */
 object RuntimeOnlineUpdater {
     private val RELEASE_APIS = listOf(
-        "https://api.github.com/repos/gaofeng21cn/opl-link-android/releases?per_page=10",
         "https://api.github.com/repos/gaofeng21cn/opl-studio/releases?per_page=10",
+        "https://api.github.com/repos/gaofeng21cn/opl-link/releases?per_page=10",
+        "https://api.github.com/repos/gaofeng21cn/opl-link-android/releases?per_page=10",
     )
     private val ALLOWED_HOSTS = setOf(
         "api.github.com",
