@@ -214,6 +214,7 @@ class LocalRuntimeManagerAdapter(context: Context, private val repository: LinkR
             refresh()
         } else {
             val err = result.exceptionOrNull()
+            android.util.Log.w("OplLink", "loginGatewayAccount failed: ${err?.message ?: err?.javaClass?.simpleName}")
             _state.value = _state.value.copy(
                 updateMessage = err?.message ?: "本机节点登录 OPL 账号失败。",
             )

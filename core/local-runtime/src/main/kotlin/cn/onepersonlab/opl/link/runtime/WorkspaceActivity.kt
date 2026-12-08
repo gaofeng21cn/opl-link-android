@@ -3,6 +3,9 @@ package cn.onepersonlab.opl.link.runtime
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.provider.DocumentsContract
@@ -10,6 +13,7 @@ import android.provider.OpenableColumns
 import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import java.io.File
 import java.io.FileOutputStream
@@ -22,28 +26,84 @@ class WorkspaceActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        LocalWorkspace.root(this)
-        status = TextView(this).apply {
-            text = "文件存放在本机私有工作区，通过系统选择器进行传递。"
-            textSize = 16f
+        val rootWorkspace = LocalWorkspace.root(this)
+        val fileCount = LocalWorkspace.regularFiles(this).size
+        val density = resources.displayMetrics.density
+        fun dp(value: Int): Int = (value * density).toInt()
+
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(Color.parseColor("#F3F5FA"))
+            isFillViewport = true
         }
-        val layout = LinearLayout(this).apply {
+        val outer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(28, 36, 28, 36)
-            addView(status)
-            addView(button("导入文件") { chooseImports() })
-            addView(button("导出文件") { chooseExport() })
-            addView(button("分享文件") { chooseShare() })
-            addView(button("浏览工作区") { browseProvider() })
+            setPadding(dp(24), dp(32), dp(24), dp(32))
         }
-        setContentView(layout)
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                setColor(Color.WHITE)
+                cornerRadius = dp(20).toFloat()
+                setStroke(dp(1), Color.parseColor("#DCE2EE"))
+            }
+            setPadding(dp(24), dp(24), dp(24), dp(24))
+            layoutParams = LinearLayout.LayoutParams(dp(560).coerceAtMost(resources.displayMetrics.widthPixels - dp(32)), -2)
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(TextView(this).apply {
+            text = "本机私有工作区"
+            textSize = 20f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#181A20"))
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        })
+        header.addView(Button(this).apply {
+            text = "返回"
+            textSize = 14f
+            setTextColor(Color.parseColor("#4C65AD"))
+            background = null
+            setOnClickListener { finish() }
+        })
+        status = TextView(this).apply {
+            text = "隔离 POSIX 沙箱目录已就绪（当前共有 $fileCount 个文件，挂载为本机节点的 /projects）。"
+            textSize = 14f
+            setTextColor(Color.parseColor("#5E6572"))
+            setPadding(0, dp(8), 0, dp(8))
+        }
+        val pathHint = TextView(this).apply {
+            text = "路径：${rootWorkspace.name}/（可通过系统「文件」SAF 安全互通）"
+            textSize = 12f
+            setTextColor(Color.parseColor("#7D8596"))
+            setPadding(0, 0, 0, dp(12))
+        }
+        card.addView(header)
+        card.addView(status)
+        card.addView(pathHint)
+        card.addView(actionButton("导入文件到工作区", primary = true, dp = ::dp) { chooseImports() })
+        card.addView(actionButton("导出工作区文件", primary = false, dp = ::dp) { chooseExport() })
+        card.addView(actionButton("系统分享工作区文件", primary = false, dp = ::dp) { chooseShare() })
+        card.addView(actionButton("在系统「文件」中浏览", primary = false, dp = ::dp) { browseProvider() })
+        outer.addView(card)
+        scroll.addView(outer)
+        setContentView(scroll)
     }
 
-    private fun button(label: String, action: () -> Unit) = Button(this).apply {
+    private fun actionButton(label: String, primary: Boolean, dp: (Int) -> Int, action: () -> Unit) = Button(this).apply {
         text = label
+        isAllCaps = false
+        textSize = 15f
+        setTextColor(if (primary) Color.WHITE else Color.parseColor("#1E2533"))
+        background = GradientDrawable().apply {
+            setColor(if (primary) Color.parseColor("#4C65AD") else Color.parseColor("#E9EDF4"))
+            cornerRadius = dp(12).toFloat()
+        }
+        setPadding(dp(16), dp(12), dp(16), dp(12))
         setOnClickListener { action() }
-        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = 12 }
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) }
     }
 
     private fun chooseImports() {
@@ -57,7 +117,7 @@ class WorkspaceActivity : Activity() {
     private fun chooseExport() {
         val files = workspaceFiles()
         if (files.isEmpty()) {
-            status.text = "工作区还没有文件"
+            status.text = "工作区还没有文件。"
             return
         }
         AlertDialog.Builder(this).setTitle("选择要导出的文件")
@@ -74,7 +134,7 @@ class WorkspaceActivity : Activity() {
     private fun chooseShare() {
         val files = workspaceFiles()
         if (files.isEmpty()) {
-            status.text = "工作区还没有文件"
+            status.text = "工作区还没有文件。"
             return
         }
         AlertDialog.Builder(this).setTitle("选择要分享的文件")
@@ -119,16 +179,23 @@ class WorkspaceActivity : Activity() {
         for (uri in uris) {
             val name = LocalWorkspace.safeName(displayName(uri))
             val target = uniqueFile(imported, name)
-            val temporary = File.createTempFile(".opl-import-", ".part", imported)
+            val temporary = File.createTempFile("import-", ".tmp", imported)
             try {
                 contentResolver.openInputStream(uri).use { input ->
                     requireNotNull(input)
                     FileOutputStream(temporary).use { output ->
-                        input.copyBoundedTo(output)
-                        output.fd.sync()
+                        val buffer = ByteArray(16 * 1024)
+                        var copied = 0L
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            copied += count
+                            require(copied <= MAX_IMPORT_BYTES)
+                            output.write(buffer, 0, count)
+                        }
                     }
                 }
-                check(temporary.renameTo(target))
+                require(temporary.renameTo(target))
             } finally {
                 temporary.delete()
             }
@@ -136,75 +203,70 @@ class WorkspaceActivity : Activity() {
         return uris.size
     }
 
-    private fun export(source: File, target: Uri) {
-        require(LocalWorkspace.resolve(this, LocalWorkspace.relative(this, source)) == source.canonicalFile)
-        contentResolver.openOutputStream(target, "w").use { output ->
-            requireNotNull(output)
-            source.inputStream().use { it.copyBoundedTo(output) }
+    private fun export(source: File, destination: Uri) {
+        val root = LocalWorkspace.root(this)
+        val canonical = source.canonicalFile
+        require(canonical.isFile && canonical.path.startsWith(root.path + File.separator))
+        canonical.inputStream().use { input ->
+            contentResolver.openOutputStream(destination, "wt").use { output ->
+                requireNotNull(output)
+                input.copyTo(output)
+            }
         }
     }
 
     private fun shareFile(source: File) {
-        val uri = providerUri(source)
+        val root = LocalWorkspace.root(this)
+        val canonical = source.canonicalFile
+        require(canonical.isFile && canonical.path.startsWith(root.path + File.separator))
+        val uri = providerUri(canonical)
+        val type = contentResolver.getType(uri) ?: "application/octet-stream"
         startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-            type = contentResolver.getType(uri) ?: "application/octet-stream"
+            this.type = type
             putExtra(Intent.EXTRA_STREAM, uri)
-            clipData = android.content.ClipData.newUri(contentResolver, source.name, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }, "分享文件"))
+        }, canonical.name))
     }
 
-    private fun providerUri(file: File): Uri {
-        val id = Base64.getUrlEncoder().withoutPadding()
-            .encodeToString(LocalWorkspace.relative(this, file).toByteArray(Charsets.UTF_8))
-        return DocumentsContract.buildDocumentUri(packageName + ".workspaces", id)
+    private fun providerUri(source: File): Uri {
+        val root = LocalWorkspace.root(this)
+        val relative = LocalWorkspace.relative(this, source.canonicalFile)
+        val docId = Base64.getUrlEncoder().withoutPadding().encodeToString(relative.toByteArray(Charsets.UTF_8))
+        return DocumentsContract.buildDocumentUri(packageName + ".workspaces", docId)
     }
 
-    private fun displayName(uri: Uri): String =
+    private fun buildDir(parent: String, child: String): File {
+        val root = LocalWorkspace.root(this)
+        require(parent == LocalWorkspace.DIRECTORY)
+        val directory = File(root, child)
+        require(directory.mkdirs() || directory.isDirectory)
+        return directory
+    }
+
+    private fun uniqueFile(directory: File, rawName: String): File {
+        val clean = LocalWorkspace.safeName(rawName)
+        var candidate = File(directory, clean)
+        if (!candidate.exists()) return candidate
+        val stem = clean.substringBeforeLast('.', clean)
+        val suffix = clean.substringAfterLast('.', "").let { if (it.isEmpty()) "" else ".$it" }
+        var index = 1
+        while (candidate.exists()) {
+            candidate = File(directory, "$stem-$index$suffix")
+            index++
+        }
+        return candidate
+    }
+
+    private fun displayName(uri: Uri): String {
         contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) cursor.getString(0) else null
-        } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "import"
-
-    private fun buildDir(vararg names: String): File {
-        var current = LocalWorkspace.root(this)
-        for (part in names) {
-            current = LocalWorkspace.resolve(this, join(current, LocalWorkspace.safeName(part)))
-            if (!current.exists()) require(current.mkdir())
-            require(current.isDirectory)
+            if (cursor.moveToFirst()) return cursor.getString(0).orEmpty()
         }
-        return current
-    }
-
-    private fun join(parent: File, name: String) =
-        if (parent == LocalWorkspace.root(this)) name else LocalWorkspace.relative(this, parent) + "/" + name
-
-    private fun uniqueFile(directory: File, name: String): File {
-        var target = LocalWorkspace.resolve(this, join(directory, name))
-        var suffix = 1
-        while (target.exists()) {
-            val extension = name.substringAfterLast('.', "").takeIf { it.isNotEmpty() }?.let { ".$it" }.orEmpty()
-            val base = if (extension.isEmpty()) name else name.dropLast(extension.length)
-            target = LocalWorkspace.resolve(this, join(directory, "$base-$suffix$extension"))
-            suffix++
-        }
-        return target
-    }
-
-    private fun java.io.InputStream.copyBoundedTo(output: java.io.OutputStream) {
-        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-        var total = 0L
-        while (true) {
-            val read = read(buffer)
-            if (read < 0) break
-            total += read
-            require(total <= MAX_FILE_BYTES)
-            output.write(buffer, 0, read)
-        }
+        return uri.lastPathSegment?.substringAfterLast('/').orEmpty().ifEmpty { "imported-file" }
     }
 
     companion object {
-        private const val REQUEST_IMPORT = 1
-        private const val REQUEST_EXPORT = 2
-        private const val MAX_FILE_BYTES = 256L * 1024 * 1024
+        private const val REQUEST_IMPORT = 11
+        private const val REQUEST_EXPORT = 12
+        private const val MAX_IMPORT_BYTES = 100L * 1024 * 1024
     }
 }

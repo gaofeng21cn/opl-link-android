@@ -157,18 +157,47 @@ object LocalStudioLinkAuthorization {
             readTimeoutMs = 30_000,
         )
         require(response.status == 200) {
-            val detail = runCatching { response.json()["error"]?.get("message")?.string }.getOrNull()
+            val detail = runCatching {
+                val err = response.json()
+                err["error"]?.get("message")?.string
+                    ?: err["errorCode"]?.string
+                    ?: err["message"]?.string
+            }.getOrNull()
+            android.util.Log.w("OplLink", "Local gateway login HTTP ${response.status}: $detail")
             detail ?: "本机节点登录 OPL 账号失败（HTTP ${response.status}）。"
         }
         val payload = runCatching { response.json() }.getOrNull()
         val ok = payload?.get("ok")?.boolean == true || payload?.get("stateRefreshRequired")?.boolean == true
-        require(ok) {
-            payload?.get("error")?.get("message")?.string
+        if (!ok) {
+            val errCode = payload?.get("errorCode")?.string
+                ?: payload?.get("error")?.get("message")?.string
                 ?: payload?.get("message")?.string
-                ?: "本机节点未能完成 OPL 账号登录。"
+                ?: "unknown"
+            android.util.Log.w("OplLink", "Local gateway login rejected: code=$errCode")
+            throw IllegalStateException("本机节点未能完成 OPL 账号登录（$errCode）。")
+        }
+        // Automatically bind Gateway managed keys for Codex & Antigravity CLI and trigger Link sync.
+        runCatching {
+            val activate = request(
+                origin = origin,
+                path = "/api/opl/action",
+                method = "POST",
+                headers = headers,
+                body = jsonObject(
+                    "actionId" to jsonString("gateway_account_use_for_model_access"),
+                    "dryRun" to JsonValue.Bool(false),
+                ),
+                readTimeoutMs = 30_000,
+            )
+            android.util.Log.i("OplLink", "Local gateway model activation HTTP ${activate.status}")
+        }.onFailure { err ->
+            android.util.Log.w("OplLink", "Local gateway model activation warning: ${err.message}")
         }
         var status = readRemoteAccess(port, password)
-        if (status.reasonCode == "account_required") {
+        repeat(3) {
+            if (status.status !in setOf("account_required", "connecting", "reconnecting") &&
+                status.reasonCode != "account_required"
+            ) return status
             Thread.sleep(1_500)
             status = readRemoteAccess(port, password)
         }
@@ -274,7 +303,7 @@ object LocalStudioLinkAuthorization {
         "/api/auth/login", "/api/link/bootstrap", "/api/link/pair", "/api/link/claim",
         "/api/link-management/devices", "/api/link-management/enable",
         "/api/link-management/disable", "/api/link-management/reconnect",
-        "/api/link-management/pair", "/api/opl-runtime/gateway-account-login",
+        "/api/link-management/pair", "/api/opl-runtime/gateway-account-login", "/api/opl/action",
     )
     private val DEVICE_PATH = Regex("/api/link/devices/[0-9a-fA-F-]{36}")
     private val UUID_PATTERN = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")

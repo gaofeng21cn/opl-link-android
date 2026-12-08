@@ -150,7 +150,11 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
                     }
                 }
             }
-            if (selectedHost != null) unknown = isUncertain(selectedHost!!.key)
+            if (selectedHost != null) {
+                unknown = isUncertain(selectedHost!!.key)
+            } else {
+                pairedHosts.firstOrNull { it.key == LinkRepository.LOCAL_HOST_KEY }?.let(::selectHost)
+            }
             pairedHostsLoaded = true
         }
     }

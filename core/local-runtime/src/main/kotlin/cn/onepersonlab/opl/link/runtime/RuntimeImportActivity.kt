@@ -2,11 +2,15 @@ package cn.onepersonlab.opl.link.runtime
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import java.io.File
 import java.io.FileOutputStream
@@ -22,26 +26,75 @@ class RuntimeImportActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        status = TextView(this).apply { textSize = 16f; text = "选择已签名的 Linux ARM64 运行时文件。" }
-        val layout = LinearLayout(this).apply {
+        val density = resources.displayMetrics.density
+        fun dp(value: Int): Int = (value * density).toInt()
+
+        val root = ScrollView(this).apply {
+            setBackgroundColor(Color.parseColor("#F3F5FA"))
+            isFillViewport = true
+        }
+        val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(28, 36, 28, 36)
-            addView(status)
-            addView(button("选择 runtime.tar.gz") { choose(REQUEST_ARCHIVE, "application/gzip") })
-            addView(button("选择 manifest.json") { choose(REQUEST_MANIFEST, "application/json") })
-            // Android's DocumentsUI commonly reports .sig as application/octet-stream.
-            // A text/plain filter makes the signed file visible but unselectable on API 35.
-            addView(button("选择 manifest.json.sig") { choose(REQUEST_SIGNATURE, "*/*") })
-            addView(button("校验并安装") { install() })
+            setPadding(dp(24), dp(32), dp(24), dp(32))
         }
-        setContentView(layout)
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                setColor(Color.WHITE)
+                cornerRadius = dp(20).toFloat()
+                setStroke(dp(1), Color.parseColor("#DCE2EE"))
+            }
+            setPadding(dp(24), dp(24), dp(24), dp(24))
+            layoutParams = LinearLayout.LayoutParams(dp(560).coerceAtMost(resources.displayMetrics.widthPixels - dp(32)), -2)
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(TextView(this).apply {
+            text = "离线导入 Linux ARM64 运行时"
+            textSize = 20f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#181A20"))
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        })
+        header.addView(Button(this).apply {
+            text = "返回"
+            textSize = 14f
+            setTextColor(Color.parseColor("#4C65AD"))
+            background = null
+            setOnClickListener { finish() }
+        })
+        status = TextView(this).apply {
+            textSize = 14f
+            setTextColor(Color.parseColor("#5E6572"))
+            text = "请依次选取维护者签名的 .tar.gz 运行时、.json 清单与 .sig 签名文件。"
+            setPadding(0, dp(8), 0, dp(16))
+        }
+        card.addView(header)
+        card.addView(status)
+        card.addView(actionButton("1. 选择 runtime.tar.gz", primary = false, dp = ::dp) { choose(REQUEST_ARCHIVE, "application/gzip") })
+        card.addView(actionButton("2. 选择 manifest.json", primary = false, dp = ::dp) { choose(REQUEST_MANIFEST, "application/json") })
+        card.addView(actionButton("3. 选择 manifest.json.sig", primary = false, dp = ::dp) { choose(REQUEST_SIGNATURE, "*/*") })
+        card.addView(actionButton("校验 SSHSIG 并安装", primary = true, dp = ::dp) { install() })
+        container.addView(card)
+        root.addView(container)
+        setContentView(root)
     }
 
-    private fun button(label: String, action: () -> Unit) = Button(this).apply {
+    private fun actionButton(label: String, primary: Boolean, dp: (Int) -> Int, action: () -> Unit) = Button(this).apply {
         text = label
+        isAllCaps = false
+        textSize = 15f
+        setTextColor(if (primary) Color.WHITE else Color.parseColor("#1E2533"))
+        background = GradientDrawable().apply {
+            setColor(if (primary) Color.parseColor("#4C65AD") else Color.parseColor("#E9EDF4"))
+            cornerRadius = dp(12).toFloat()
+        }
+        setPadding(dp(16), dp(12), dp(16), dp(12))
         setOnClickListener { action() }
-        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = 12 }
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) }
     }
 
     private fun choose(request: Int, type: String) {
@@ -60,7 +113,7 @@ class RuntimeImportActivity : Activity() {
             REQUEST_MANIFEST -> manifestUri = data?.data
             REQUEST_SIGNATURE -> signatureUri = data?.data
         }
-        status.text = "归档 ${if (archiveUri != null) "✓" else "○"} · manifest ${if (manifestUri != null) "✓" else "○"} · 签名 ${if (signatureUri != null) "✓" else "○"}"
+        status.text = "已选进度：归档 ${if (archiveUri != null) "✓" else "○"} · manifest ${if (manifestUri != null) "✓" else "○"} · 签名 ${if (signatureUri != null) "✓" else "○"}"
     }
 
     private fun install() {
@@ -68,10 +121,10 @@ class RuntimeImportActivity : Activity() {
         val manifest = manifestUri
         val signature = signatureUri
         if (archive == null || manifest == null || signature == null) {
-            status.text = "请先选择归档、manifest 和签名文件。"
+            status.text = "请先选齐归档、manifest 和签名文件。"
             return
         }
-        status.text = "正在复制并校验运行时，首次安装可能需要几分钟。"
+        status.text = "正在单遍流式校验 SHA-256 与 Ed25519 SSHSIG 并解包安装，请稍候…"
         executor.execute {
             try {
                 val manifestBytes = contentResolver.openInputStream(manifest).use { requireNotNull(it).readBounded(MAX_MANIFEST_BYTES) }
@@ -98,7 +151,7 @@ class RuntimeImportActivity : Activity() {
                     val result = LocalRuntimeOwner.manager(this).install(manifestBytes, signatureBytes, temporary)
                     runOnUiThread {
                         status.text = if (result.status == LocalRuntimeStatus.VERIFIED) {
-                            "运行时已安装并通过验签，可返回 OPL Link 启动。"
+                            "运行时 v${result.version.orEmpty()} 已安装并验签通过，可点击右上角「返回」启动。"
                         } else result.detail
                     }
                 } finally {

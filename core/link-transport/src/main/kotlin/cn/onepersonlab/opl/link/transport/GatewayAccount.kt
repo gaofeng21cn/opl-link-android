@@ -17,6 +17,23 @@ class GatewayAccount(private val repo: LinkRepository) {
 
     @Synchronized fun profile(): GatewayProfile? = stored()?.profile
 
+    @Synchronized fun refreshAccountSummary(): Pair<GatewayProfile, GatewayUsageSummary>? {
+        val active = stored() ?: return null
+        val freshSession = if (active.expiresAt in 1..(System.currentTimeMillis() + 60_000)) {
+            refresh(active)
+        } else active
+        val (profile, usage) = try {
+            api.accountSummary(freshSession.access)
+        } catch (error: GatewayHttpError) {
+            if (error.status != 401) throw error
+            val renewed = refresh(freshSession)
+            api.accountSummary(renewed.access)
+        }
+        val latest = stored() ?: freshSession
+        save(Session(profile, latest.access, latest.refresh, latest.expiresAt, latest.scope))
+        return profile to usage
+    }
+
     @Synchronized fun login(email: String, password: String): GatewayLoginResult {
         check(stored() == null) { "请先退出当前 OPL 账号。" }
         require(email.isNotBlank() && password.isNotEmpty()) { "请输入邮箱和密码。" }
@@ -134,14 +151,34 @@ class GatewayAccount(private val repo: LinkRepository) {
     }
 
     private fun save(session: Session) {
-        repo.vault.put(SESSION_KEY, obj("id" to str(session.profile.id), "email" to str(session.profile.email),
-            "access" to str(session.access), "refresh" to str(session.refresh), "expiresAt" to num(session.expiresAt),
-            "scope" to session.scope?.let(::str)))
+        repo.vault.put(SESSION_KEY, obj(
+            "id" to str(session.profile.id),
+            "email" to str(session.profile.email),
+            "displayName" to session.profile.displayName.takeIf { it.isNotBlank() }?.let(::str),
+            "balance" to session.profile.balance?.let { JsonValue.Number(java.math.BigDecimal.valueOf(it)) },
+            "currency" to str(session.profile.currency),
+            "access" to str(session.access),
+            "refresh" to str(session.refresh),
+            "expiresAt" to num(session.expiresAt),
+            "scope" to session.scope?.let(::str),
+        ))
     }
 
     private fun stored(): Session? = repo.vault.get(SESSION_KEY)?.let {
-        Session(GatewayProfile(it.text("id"), it.text("email")), GatewayApi.token(it, "access"),
-            GatewayApi.token(it, "refresh"), RemoteWire.integer(it["expiresAt"]), it["scope"]?.string)
+        val profile = GatewayProfile(
+            id = it.text("id"),
+            email = it.text("email"),
+            displayName = it["displayName"]?.string?.trim().orEmpty(),
+            balance = (it["balance"] as? JsonValue.Number)?.value?.toDouble(),
+            currency = it["currency"]?.string?.trim()?.takeIf { c -> c.isNotEmpty() } ?: "USD",
+        )
+        Session(
+            profile = profile,
+            access = GatewayApi.token(it, "access"),
+            refresh = GatewayApi.token(it, "refresh"),
+            expiresAt = RemoteWire.integer(it["expiresAt"]),
+            scope = it["scope"]?.string,
+        )
     }
 
     private fun requireSession(): Session = stored() ?: throw GatewayError("请先登录 OPL 账号。")

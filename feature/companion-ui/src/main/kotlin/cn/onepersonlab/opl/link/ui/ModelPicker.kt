@@ -8,10 +8,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -78,12 +80,23 @@ private fun effortLabel(value: String): String = when (value.lowercase()) {
     else -> value
 }
 
+private fun modelBackendBadge(option: ModelOption, harnessId: String): String {
+    val probe = "${option.id} ${option.name}".lowercase()
+    return when {
+        "gemini" in probe || "antigravity" in probe || "agy" in probe || harnessId.startsWith("antigravity") -> "Antigravity"
+        "claude" in probe || harnessId.startsWith("claude") -> "Claude"
+        "deepseek" in probe -> "DeepSeek"
+        else -> "Codex"
+    }
+}
+
 @Composable
 internal fun ModelPicker(
     connection: HostConnection,
     harness: Harness,
     legacy: Boolean,
     choice: ComposerChoice,
+    refreshKey: Any? = null,
     onChange: (ComposerChoice) -> Unit,
 ) {
     if (!harness.writable || !harness.supports(LinkInvokeMethod.readCodexModels)) return
@@ -91,7 +104,7 @@ internal fun ModelPicker(
     var failed by remember(connection, harness.id) { mutableStateOf(false) }
     var attempt by remember(connection, harness.id) { mutableIntStateOf(0) }
     var open by remember(connection, harness.id) { mutableStateOf(false) }
-    LaunchedEffect(connection, harness.id, legacy, attempt) {
+    LaunchedEffect(connection, harness.id, legacy, attempt, refreshKey) {
         failed = false
         try {
             options = withContext(Dispatchers.IO) {
@@ -107,7 +120,7 @@ internal fun ModelPicker(
 
     val models = options.orEmpty()
     val explicitModel = models.firstOrNull { it.id == choice.model }
-    val defaultModel = models.firstOrNull { it.isDefault }
+    val defaultModel = models.firstOrNull { it.isDefault } ?: models.firstOrNull()
     val selected = if (choice.model == null) defaultModel else explicitModel
     LaunchedEffect(choice, options) {
         if (options != null) {
@@ -115,40 +128,56 @@ internal fun ModelPicker(
             else if (choice.effort != null && choice.effort !in selected?.efforts.orEmpty()) onChange(choice.copy(effort = null))
         }
     }
-    val buttonLabel = listOfNotNull(explicitModel?.name ?: "模型", choice.effort?.let(::effortLabel)).joinToString(" · ")
-    TextButton(onClick = { open = true }) { Text(buttonLabel) }
+    val activeBackend = selected?.let { modelBackendBadge(it, harness.id) }
+    val buttonLabel = listOfNotNull(
+        explicitModel?.name ?: defaultModel?.name ?: "模型",
+        activeBackend,
+        choice.effort?.let(::effortLabel),
+    ).joinToString(" · ")
+    Surface(
+        onClick = { open = true },
+        shape = RoundedCornerShape(999.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+    ) {
+        Text(
+            buttonLabel,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
     if (!open) return
 
     AlertDialog(
         onDismissRequest = { open = false },
-        title = { Text("模型与推理强度") },
+        title = { Text("选择模型与推理强度") },
         text = {
             Column(
                 Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 when {
                     failed -> {
-                        Text("未能读取电脑的模型列表。")
+                        Text("未能读取模型列表（如刚启用本机节点，请先同步 OPL 账号）。", style = MaterialTheme.typography.bodyMedium)
                         TextButton(onClick = { failed = false; attempt++ }) { Text("重新读取") }
                     }
-                    options == null -> Text("正在读取电脑的模型…")
+                    options == null -> Text("正在读取可用模型…")
                     else -> {
-                        Text("模型", style = MaterialTheme.typography.titleSmall)
-                        ChoiceRow(defaultModel?.let { "沿用电脑默认（${it.name}）" } ?: "沿用电脑默认", choice.model == null) {
+                        Text("模型（Codex / Antigravity）", style = MaterialTheme.typography.titleSmall)
+                        ChoiceRow(defaultModel?.let { "默认推荐（${it.name}）" } ?: "沿用默认模型", null, choice.model == null) {
                             onChange(ComposerChoice())
                         }
                         models.forEach { model ->
-                            ChoiceRow(model.name, choice.model == model.id) {
+                            ChoiceRow(model.name, modelBackendBadge(model, harness.id), choice.model == model.id) {
                                 if (choice.model != model.id) onChange(ComposerChoice(model = model.id))
                             }
                         }
                         if (!selected?.efforts.isNullOrEmpty()) {
                             Text("推理强度", modifier = Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleSmall)
-                            val effortDefault = selected?.defaultEffort?.let { "沿用电脑默认（${effortLabel(it)}）" } ?: "沿用电脑默认"
-                            ChoiceRow(effortDefault, choice.effort == null) { onChange(choice.copy(effort = null)) }
+                            val effortDefault = selected?.defaultEffort?.let { "默认（${effortLabel(it)}）" } ?: "沿用默认"
+                            ChoiceRow(effortDefault, null, choice.effort == null) { onChange(choice.copy(effort = null)) }
                             selected?.efforts?.forEach { effort ->
-                                ChoiceRow(effortLabel(effort), choice.effort == effort) { onChange(choice.copy(effort = effort)) }
+                                ChoiceRow(effortLabel(effort), null, choice.effort == effort) { onChange(choice.copy(effort = effort)) }
                             }
                         }
                     }
@@ -160,13 +189,23 @@ internal fun ModelPicker(
 }
 
 @Composable
-private fun ChoiceRow(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun ChoiceRow(label: String, badge: String?, selected: Boolean, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected, role = Role.RadioButton, onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         RadioButton(selected = selected, onClick = null)
-        Text(label, style = MaterialTheme.typography.bodyMedium)
+        Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        badge?.let {
+            Surface(shape = RoundedCornerShape(999.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
+                Text(
+                    it,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+            }
+        }
     }
 }
