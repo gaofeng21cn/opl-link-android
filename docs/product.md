@@ -1,14 +1,14 @@
 # OPL Link Android 产品体验
 
-OPL Link Android 面向手机、折叠屏和平板。电脑可以运行独立 OPL Link Host，也可以使用 OPL App 内置的 Studio 宿主。独立 Host 将 Codex、Antigravity CLI、Antigravity Desktop 和 OPL DSH 的对话分别路由回原执行器。Android 本机 Codex 节点与平板 Studio 工作台是独立验收的可选目标。[通用宿主产品设计](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/docs/product/opl-link-universal-host.md)
+OPL Link Android 面向手机、折叠屏和平板，定位为轻快的**纯远程伴侣客户端**（唯一包体 `app-base-release.apk`，无 PRoot）。它统一连接 Mac、Linux 上运行的独立 OPL Link Host / OPL App，以及运行在安卓平板上的独立版 **[One Person Lab Android](https://github.com/gaofeng21cn/one-person-lab-app/tree/main/android)**（`cn.onepersonlab.opl`），并将对话路由回原执行器（Codex、Antigravity CLI、Antigravity Desktop、OPL DSH）。[通用宿主产品设计](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/docs/product/opl-link-universal-host.md)
 
 ## 1. 核心定位与多端统一心智
 
 - **远程伴侣主功能**：使用 OPL Gateway 账号发现已登记的在线电脑，并为每台电脑分别建立连接。发现时，Android 通过唯一固定 OPL Cloud `POST /api/v2/client/service-grant` 端点换取 Relay 专用 grant，之后只向 Relay 出示该 grant。用户在「全部电脑」中聚合查看各电脑的项目、会话与待处理请求，或筛选单台电脑；请求始终发送给所属电脑和 Harness 的 canonical 会话。手机不创建第二套历史权威或保存模型凭据。
 - **多 Harness 目录**：按电脑、项目与 Harness 浏览。线程、草稿、缓存和待处理请求按账号、主机与 Harness 隔离。根据 `bootstrap.harnesses`、能力列表、在线状态及线程的 `readOnly` 显示操作。Antigravity Desktop 可监看，可显式接力到可写的 CLI；旧版 Studio 使用其顶层能力。
 - **移动加载**：与支持该增量功能的 Host 协商后，先读取最近轮次，向上翻页，按 revision 回读，点开截断过程项才读取全文，并协商 gzip 压缩。旧版 Studio Host 继续使用原有目录与线程读取能力。加密读穿缓存按 `accountScope | hostDeviceId | harnessId | canonicalThreadId` 隔离，并在解除配对、账号退出时清理。
-- **备用扫码配对**：保留桌面生成 120 秒有效一次性二维码/链接（`opllink://pair?...`）、手机扫码并核对电脑公钥指纹后连接的备用入口。
-- **可选 Android 本机 Codex 节点与平板工作台**：上游 Android 本机节点合同已生效。真实签名 Studio 0.1.19 ARM64 归档已由 Android 应用在 API 35 AVD 完成导入、验签、安装、启动和 health；Link bootstrap、Framework `app.state.get(profile=fast)`、Codex app-server 初始化、鉴权 `/first-run` WebView 渲染、通知停止、进程清理和 15 分钟 Doze 恢复均通过。未登录的 `account/read` 正确要求 OpenAI 身份验证，真实对话仍需在 Studio `/first-run` 登录。Phase 0 尚无 Go 结论，生产启用仍要求可信 manifest、匹配的 SHA-256、完整 Phase 0 Go 回执，以及合格的 `localHost` 构建。该节点使用独立的 `hostDeviceId`、`CODEX_HOME`、历史和权限，本机运行时也不作为远程伴侣交付前置条件。
+- **备用扫码配对**：保留桌面/平板生成 120 秒有效一次性二维码/链接（`opllink://pair?...`）、手机扫码并核对主机公钥指纹后连接的备用入口。
+- **独立安卓工作台分离**：端侧 PRoot 运行时与全屏 Studio WebUI 已迁至独立产物 `One Person Lab Android`（`one-person-lab-app/android/`）；`OPL Link Android` 不再内嵌本地容器或维护本机运行时状态。
 
 ## 2. 对话、审批与文件交付闭环
 

@@ -9,12 +9,13 @@
 
 ## 核心红线
 
-1. **单一 Codex**：禁 DSH JS agent loop；远程经 `/api/link` 路由所选 Host，本机走官方 `codex app-server`。
-2. **Keystore 与 Noise**：凭据按 `serverOrigin | accountScope | hostDeviceId` 存 Keystore；传输走 `Noise_IK_25519_ChaChaPoly_SHA256`（`DSHF`/`RTCH`，禁复用 nonce 与离线重放）；Release 仅信任系统 HTTPS 并拒重定向。
-3. **16KB 与变体**：`minSdk 29 / compileSdk 35 / targetSdk 35 / arm64-v8a`，`.so` 强制 **16KB 对齐**；`base`（无 PRoot）与 `localHost`（工作区限 `context.filesDir` + `DocumentsProvider`/SAF）隔离。
-4. **AVD 口径**：无本地真机，AVD 仅标 `emulator_qualified`，禁宣称真机或 HyperOS 验证。
+1. **纯净远程定位**：本仓定位为轻快、全合规的**纯远程伴侣客户端（`cn.onepersonlab.opl.link`，唯一风味 `base`，严禁打包 PRoot / 本机运行环境）**，通过 `link.medopl.com`（`Noise_IK` + WebRTC/TURN/WSS）远程控制 Mac、Linux 及运行独立版 `One Person Lab Android`（位于 [`one-person-lab-app/android/`](https://github.com/gaofeng21cn/one-person-lab-app/tree/main/android)）的平板宿主。
+2. **单一 Codex 与宿主权威**：禁 DSH JS agent loop；一切对话归属所选远程 Host（`/api/link`），Android 端不持有第二套本地执行器。
+3. **Keystore 与 Noise**：凭据按 `serverOrigin | accountScope | hostDeviceId` 存 Keystore；传输走 `Noise_IK_25519_ChaChaPoly_SHA256`（`DSHF`/`RTCH`，禁复用 nonce 与离线重放）；Release 仅信任系统 HTTPS 并拒重定向。
+4. **16KB 页对齐与合规**：`minSdk 29 / compileSdk 35 / targetSdk 35 / arm64-v8a`，`.so` 强制 **16KB 对齐**，APK 内严禁包含 `libproot.so`/`libloader.so`。
+5. **AVD / 实机口径**：本地自动化门禁在 ARM64 AVD（`emulator_qualified`）运行；实机特性仅依据已签名真机验证记录标注，不虚构未测设备。
 
 ## 校验
 
-- `npm test` · `./gradlew :core:link-protocol:test :feature:companion-ui:testDebugUnitTest :app:compileLocalHostDebugKotlin`
+- `npm test` · `./gradlew :core:link-protocol:test :core:link-transport:testDebugUnitTest :feature:companion-ui:testDebugUnitTest :app:assembleBaseDebug`
 - 索引：[`README.md`](README.md) · [`docs/architecture.md`](docs/architecture.md) · [`docs/testing-and-avd.md`](docs/testing-and-avd.md) · [`contracts/android-blueprint.json`](contracts/android-blueprint.json)

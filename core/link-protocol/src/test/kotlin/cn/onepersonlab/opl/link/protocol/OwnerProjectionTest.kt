@@ -109,6 +109,7 @@ class OwnerProjectionTest {
         """.trimIndent()
 
         assertEquals("Keep this", CanonicalThread.sanitizeDisplayText(raw))
+        assertEquals("修复 连接", CanonicalThread.sanitizeDisplayText("用户：\u3000##\u00A0修复\u3000连接"))
     }
 
     @Test

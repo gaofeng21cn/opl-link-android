@@ -28,7 +28,6 @@ class AppUpdaterTest {
     @Test
     fun selectsExpectedFlavorAssetAndParsesSha256Sums() {
         assertEquals("app-base-release.apk", AppUpdater.expectedAssetName("base"))
-        assertEquals("app-localHost-release.apk", AppUpdater.expectedAssetName("localHost"))
 
         val digestA = "a".repeat(64)
         val digestB = "b".repeat(64)
@@ -37,10 +36,10 @@ class AppUpdaterTest {
 
         val sums = """
             $digestA  app-base-release.apk
-            $digestB *dist/app-localHost-release.apk
+            $digestB *dist/other-artifact.apk
         """.trimIndent()
         assertEquals(digestA, AppUpdater.parseChecksumFromText(sums, "app-base-release.apk"))
-        assertEquals(digestB, AppUpdater.parseChecksumFromText(sums, "app-localHost-release.apk"))
+        assertEquals(digestB, AppUpdater.parseChecksumFromText(sums, "other-artifact.apk"))
         assertNull(AppUpdater.parseChecksumFromText(sums, "missing.apk"))
     }
 
@@ -53,7 +52,7 @@ class AppUpdaterTest {
             AppUpdater.requireAllowlistedHttpsUrl("http://github.com/gaofeng21cn/opl-link-android")
         }
         assertThrows(IllegalArgumentException::class.java) {
-            AppUpdater.requireAllowlistedHttpsUrl("https://evil.example.com/app-localHost-release.apk")
+            AppUpdater.requireAllowlistedHttpsUrl("https://evil.example.com/app-base-release.apk")
         }
     }
 
@@ -62,24 +61,23 @@ class AppUpdaterTest {
         val atom = """
             <feed>
               <entry><link rel="alternate" type="text/html" href="https://github.com/gaofeng21cn/opl-link-android/releases/tag/v0.3.0-beta.3"/></entry>
-              <entry><link rel="alternate" type="text/html" href="https://github.com/gaofeng21cn/opl-link-android/releases/tag/android-runtime-v0.1.19"/></entry>
+              <entry><link rel="alternate" type="text/html" href="https://github.com/gaofeng21cn/opl-link-android/releases/tag/v0.4.0-beta.1"/></entry>
               <entry><link rel="alternate" type="text/html" href="https://github.com/gaofeng21cn/opl-link-android/releases/tag/v0.3.0-beta.3"/></entry>
             </feed>
         """.trimIndent()
         assertEquals(
-            listOf("v0.3.0-beta.3", "android-runtime-v0.1.19"),
+            listOf("v0.3.0-beta.3", "v0.4.0-beta.1"),
             AppUpdater.parseAtomReleaseTags(atom, "gaofeng21cn/opl-link-android"),
         )
 
         val expanded = """
             <ul>
               <li><a href="/gaofeng21cn/opl-link-android/releases/download/v0.3.0-beta.3/app-base-release.apk">base</a></li>
-              <li><a href="/gaofeng21cn/opl-link-android/releases/download/v0.3.0-beta.3/app-localHost-release.apk">local</a></li>
               <li><a href="/gaofeng21cn/opl-link-android/releases/download/v0.3.0-beta.3/SHA256SUMS.txt">sums</a></li>
             </ul>
         """.trimIndent()
         assertEquals(
-            setOf("app-base-release.apk", "app-localHost-release.apk", "SHA256SUMS.txt"),
+            setOf("app-base-release.apk", "SHA256SUMS.txt"),
             AppUpdater.parseExpandedAssetNames(expanded, "gaofeng21cn/opl-link-android", "v0.3.0-beta.3"),
         )
     }

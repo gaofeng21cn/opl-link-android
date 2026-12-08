@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "opl-link-android"
-include(":core:link-protocol", ":core:link-transport", ":core:local-runtime", ":feature:companion-ui", ":app")
+include(":core:link-protocol", ":core:link-transport", ":feature:companion-ui", ":app")

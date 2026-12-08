@@ -21,8 +21,8 @@ android {
         applicationId = "cn.onepersonlab.opl.link"
         minSdk = 29
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.3.0-beta.4"
+        versionCode = 9
+        versionName = "0.4.0-beta.1"
         ndk.abiFilters += "arm64-v8a"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -42,13 +42,7 @@ android {
     productFlavors {
         create("base") {
             dimension = "distribution"
-            buildConfigField("boolean", "LOCAL_HOST_ENABLED", "false")
             buildConfigField("String", "DISTRIBUTION_FLAVOR", "\"base\"")
-        }
-        create("localHost") {
-            dimension = "distribution"
-            buildConfigField("boolean", "LOCAL_HOST_ENABLED", "true")
-            buildConfigField("String", "DISTRIBUTION_FLAVOR", "\"localHost\"")
         }
     }
 
@@ -76,10 +70,7 @@ android {
 }
 
 androidComponents.onVariants { variant ->
-    when (variant.productFlavors.firstOrNull { it.first == "distribution" }?.second) {
-        "base" -> variant.packaging.jniLibs.useLegacyPackaging.set(false)
-        "localHost" -> variant.packaging.jniLibs.useLegacyPackaging.set(true)
-    }
+    variant.packaging.jniLibs.useLegacyPackaging.set(false)
 }
 
 kotlin {
@@ -88,12 +79,10 @@ kotlin {
 
 dependencies {
     implementation(project(":feature:companion-ui"))
-    "baseImplementation"(project(":core:link-transport"))
-    "localHostImplementation"(project(":core:link-transport"))
+    implementation(project(":core:link-transport"))
     implementation(libs.androidx.activity.compose)
     implementation("androidx.core:core-ktx:1.13.1")
     androidTestImplementation(libs.androidx.test.ext.junit)
-    "localHostImplementation"(project(":core:local-runtime"))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.test.core)
     androidTestImplementation(libs.androidx.test.runner)

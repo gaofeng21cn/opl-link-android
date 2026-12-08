@@ -153,7 +153,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
             if (selectedHost != null) {
                 unknown = isUncertain(selectedHost!!.key)
             } else {
-                pairedHosts.firstOrNull { it.key == LinkRepository.LOCAL_HOST_KEY }?.let(::selectHost)
+                pairedHosts.firstOrNull()?.let(::selectHost)
             }
             pairedHostsLoaded = true
         }
@@ -176,16 +176,6 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
             pairedHosts = withContext(Dispatchers.IO) { repo.hosts() }
             if (selectedHost?.key == key) resetSelection()
         }
-    }
-
-    fun localHostStopped() {
-        val key = LinkRepository.LOCAL_HOST_KEY
-        saveDraft()
-        connections.remove(key)?.close()
-        readers.remove(key)?.cancel()
-        caches.remove(key)
-        clearMemorySnapshots(key)
-        if (selectedHost?.key == key) resetSelection()
     }
 
     fun signOut() {
@@ -398,8 +388,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
 
     private fun onNetworkChanged() {
         viewModelScope.launch {
-            val host = selectedHost ?: return@launch
-            if (host.key == LinkRepository.LOCAL_HOST_KEY) return@launch
+            if (selectedHost == null) return@launch
             if (loading && connection == null) return@launch
             reconnect()
         }
@@ -643,11 +632,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
                     loading = false
                     connection = null
                     transportEvidence = null
-                    status = if (host.key == LinkRepository.LOCAL_HOST_KEY) {
-                        "请先启动本机 OPL App 节点。"
-                    } else {
-                        "无法连接 " + host.name + "，请确认电脑在线。"
-                    }
+                    status = "无法连接 " + host.name + "，请确认电脑在线。"
                 }
             }
         }
@@ -695,16 +680,12 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
     }
 
     private fun sampleTransportEvidence() {
-        val active = connection
-        transportEvidence = if (active == null || selectedHost?.key == LinkRepository.LOCAL_HOST_KEY) null else active.evidence()
+        transportEvidence = connection?.evidence()
     }
 
     private fun startEvidenceTicker(host: HostRef, active: HostConnection, run: Long) {
         evidenceTicker?.cancel()
-        if (!foregroundActive || host.key == LinkRepository.LOCAL_HOST_KEY) {
-            if (host.key == LinkRepository.LOCAL_HOST_KEY) transportEvidence = null
-            return
-        }
+        if (!foregroundActive) return
         evidenceTicker = viewModelScope.launch {
             while (foregroundActive && run == generation && connection === active && selectedHost?.key == host.key) {
                 transportEvidence = active.evidence()

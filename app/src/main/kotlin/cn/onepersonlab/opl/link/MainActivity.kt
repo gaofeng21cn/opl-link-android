@@ -1,9 +1,11 @@
 package cn.onepersonlab.opl.link
 
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -14,21 +16,21 @@ import cn.onepersonlab.opl.link.transport.LinkRepository
 import cn.onepersonlab.opl.link.ui.AppRoot
 import cn.onepersonlab.opl.link.ui.CompanionModel
 import cn.onepersonlab.opl.link.ui.OplLinkTheme
-import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val app get() = application as LinkApplication
     private val repository get() = app.repository
     private val model by viewModels<CompanionModel> { LinkModelFactory(repository) }
-    private val localRuntimeManager get() = app.localRuntimeManager
     private val appUpdater get() = app.appUpdater
     private var pairingLink by mutableStateOf<String?>(null)
     private var externalShare by mutableStateOf<Intent?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
+        )
         pairingLink = savedInstanceState?.getString(STATE_PAIR_LINK) ?: intent?.dataString.takeIf(::isPairLink)
         externalShare = savedInstanceState?.let { restoreSharedIntent(it) } ?: intent.takeIf(::isShareIntent)?.let(::copyShareIntent)
         intent?.data = null
@@ -41,7 +43,6 @@ class MainActivity : ComponentActivity() {
                     onPairLinkConsumed = { pairingLink = null },
                     shareIntent = externalShare,
                     onShareIntentConsumed = { externalShare = null },
-                    localRuntimeManager = localRuntimeManager,
                     appUpdater = appUpdater,
                 )
             }
@@ -64,18 +65,6 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         model.setForegroundActive(false)
         super.onStop()
-    }
-
-    override fun onResume() {
-        super.onResume()
-        val runtime = localRuntimeManager ?: return
-        lifecycleScope.launch {
-            runtime.refresh()
-            if (runtime.state.value.status != cn.onepersonlab.opl.link.ui.LocalHostRuntimeStatus.RUNNING) {
-                model.localHostStopped()
-                model.refreshPairedHosts()
-            }
-        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

@@ -12,8 +12,8 @@
 
 <h1 align="center">OPL Link Android</h1>
 
-<p align="center"><strong>Universal Android companion &amp; optional on-device OPL Studio node for Codex, Claude Code, and Antigravity</strong></p>
-<p align="center">Continue live desktop &amp; CLI sessions · Adaptive Phone / Foldable / Tablet UI · Optional ARM64 Local Host · End-to-end encrypted</p>
+<p align="center"><strong>Pure End-to-End Encrypted Android Remote Companion for One Person Lab</strong></p>
+<p align="center">Continue live desktop, Linux &amp; tablet OPL App sessions · Adaptive Phone / Foldable / Tablet UI · Store-compliant (`base`) · `Noise_IK` E2EE</p>
 
 <p align="center">
   <a href="https://github.com/gaofeng21cn/opl-link-android/releases"><img src="https://img.shields.io/github/v/release/gaofeng21cn/opl-link-android?include_prereleases&amp;label=Latest%20release" alt="Latest release" /></a>
@@ -32,7 +32,7 @@
   <a href="#for-developers--contributors">For Developers</a>
 </p>
 
-OPL Link Android brings your **[One Person Lab](https://github.com/gaofeng21cn/one-person-lab-app)** workflows to Android phones, foldables, and tablets. Use it as a fast, zero-lag **Remote Companion** (`base`) connected to your Macs, Windows PCs, and Linux hosts running **[OPL Fleet Bridge](https://github.com/gaofeng21cn/opl-fleet-bridge)** or **[One Person Lab App](https://github.com/gaofeng21cn/one-person-lab-app)** — or choose the **Local Host Edition** (`localHost`) to run an isolated, cryptographically verified ARM64 **OPL App Core** (`opl-studio` + `Codex` + `Antigravity CLI`) directly on your Android tablet and expose it remotely over **`link.medopl.com`**.
+OPL Link Android brings your **[One Person Lab](https://github.com/gaofeng21cn/one-person-lab-app)** workflows to Android phones, foldables, and tablets as a fast, lightweight, store-compliant **pure remote companion** (`cn.onepersonlab.opl.link`). Connect securely over **`link.medopl.com`** (`Noise_IK` + WebRTC P2P / TURN / WSS Relay) to Macs, Windows PCs, and Linux hosts running **[OPL Fleet Bridge](https://github.com/gaofeng21cn/opl-fleet-bridge)** or **[One Person Lab App](https://github.com/gaofeng21cn/one-person-lab-app)** — including Android tablets running the standalone fullscreen **[One Person Lab Android](https://github.com/gaofeng21cn/one-person-lab-app/tree/main/android)** app (`cn.onepersonlab.opl`).
 
 <p align="center">
   <picture>
@@ -54,7 +54,7 @@ OPL Link Android brings your **[One Person Lab](https://github.com/gaofeng21cn/o
     </td>
     <td width="33%" valign="top">
       <strong>Standalone OTA &amp; E2EE</strong><br/>
-      Self-updating signed APKs (SHA-256 + release-cert pinned) and Ed25519 SSHSIG-verified ARM64 runtime bundles with atomic rollback — no USB cable needed after first install.
+      Self-updating signed APKs (SHA-256 + release-cert pinned, rate-limit-resilient Atom fallback) over `Noise_IK_25519_ChaChaPoly_SHA256` — no USB cable needed after first install.
     </td>
   </tr>
 </table>
@@ -66,8 +66,8 @@ OPL Link Android brings your **[One Person Lab](https://github.com/gaofeng21cn/o
 | Option | Distribution | Best For | Key Capabilities |
 | --- | --- | --- | --- |
 | **Cloud Web PWA** | **[`https://remote.medopl.com`](https://remote.medopl.com)** (Add to Home Screen) | Instant zero-install access synced with mainline | Remote Cockpit, WebRTC P2P/TURN/WSS Relay, `Noise_IK` encryption in browser, multi-Harness directory |
-| **Native Companion (`base`)** | [`app-base-release.apk`](https://github.com/gaofeng21cn/opl-link-android/releases) | Phones &amp; tablets connecting to desktop/Linux hosts | Lightweight APK (`targetSdk 35`, 16 KiB aligned, zero PRoot), Android Keystore isolation, Share Sheet attachments, encrypted offline drafts, built-in OTA updates |
-| **Local Host Edition (`localHost`)** | [`app-localHost-release.apk`](https://github.com/gaofeng21cn/opl-link-android/releases) | Android tablets / power users wanting local + remote self-hosting | Everything in `base` **plus** an isolated Linux ARM64 OPL Studio runtime (`Node.js` + `Codex` + `Antigravity CLI`), embedded Tablet Studio Workbench WebView, remote access over `link.medopl.com`, and signed runtime OTA + atomic rollback |
+| **Native Remote Companion (`app-base-release.apk`)** | [`app-base-release.apk`](https://github.com/gaofeng21cn/opl-link-android/releases) | Phones, foldables &amp; tablets remotely controlling desktop/Linux/tablet OPL hosts | Pure store-compliant APK (`targetSdk 35`, 16 KiB aligned, zero PRoot), Android Keystore isolation, OPL Gateway quota/usage view, Share Sheet attachments, encrypted offline drafts, built-in OTA updates |
+| **Standalone Tablet/Desktop Host (`One Person Lab`)** | **[`one-person-lab-app/android/`](https://github.com/gaofeng21cn/one-person-lab-app/tree/main/android)** | Running the full OPL Studio core (`Codex` + `Antigravity`) natively on Android tablet hardware | Separate app (`cn.onepersonlab.opl`), 100% fullscreen WebUI, Ed25519 SSHSIG Linux ARM64 runtime + OTA + rollback, controllable remotely from **OPL Link Android** via `link.medopl.com` |
 
 > For iPhone, iPad, and the Relay service, see [`gaofeng21cn/opl-link`](https://github.com/gaofeng21cn/opl-link).
 
@@ -75,23 +75,22 @@ OPL Link Android brings your **[One Person Lab](https://github.com/gaofeng21cn/o
 
 ## Architecture
 
-OPL Link Android operates seamlessly as a **remote companion to your computers**, a **standalone on-device node**, or **both at once** (allowing another phone or Cloud browser at [`remote.medopl.com`](https://remote.medopl.com) to control your tablet's local OPL App Core over `link.medopl.com`):
+OPL Link Android stays strictly clean as a **pure remote client** communicating over end-to-end encrypted `Noise_IK` tunnels with your Macs, Linux servers, or an Android tablet running the separate **[One Person Lab Android](https://github.com/gaofeng21cn/one-person-lab-app/tree/main/android)** host:
 
 ```mermaid
 flowchart LR
-    U["Android Companion UI<br/>(Phone · Foldable · Tablet)"]
-    GW["OPL Gateway<br/>(Account Discovery · Service Grant)"]
+    U["OPL Link Android<br/>(Phone · Foldable · Tablet)"]
+    GW["OPL Gateway<br/>(Profile · Quota · Device Discovery)"]
     RELAY["OPL Link Routing<br/>(WebRTC P2P / TURN / WSS Relay)<br/>Noise_IK_25519_ChaChaPoly_SHA256"]
-    HOST["Remote Computers<br/>(OPL Fleet Bridge · OPL App)"]
-    LOCAL["On-Device Local Host Edition<br/>(PRoot ARM64 · OPL App Core · WebView)<br/>Codex · Antigravity CLI (agy)"]
-    OTA["GitHub Releases OTA<br/>(SHA-256 + Cert-Pinned APK<br/>&amp; Ed25519 SSHSIG Runtime)"]
+    HOST["Desktop / Linux Hosts<br/>(OPL Fleet Bridge · OPL App)"]
+    PAD["Standalone Tablet Host<br/>(One Person Lab Android · cn.onepersonlab.opl)"]
+    OTA["GitHub Releases OTA<br/>(SHA-256 + Cert-Pinned APK)"]
 
     U -->|"Scoped grant exchange"| GW
     U <-->|"End-to-end encrypted tunnel"| RELAY
     RELAY <-->|"DTLS / WSS ciphertext"| HOST
-    LOCAL <-->|"Publish Tablet Host via link.medopl.com"| RELAY
-    U <-->|"Direct 127.0.0.1 loopback"| LOCAL
-    OTA -.->|"Self-update APK &amp; Linux runtime"| U
+    RELAY <-->|"DTLS / WSS ciphertext"| PAD
+    OTA -.->|"Self-update APK"| U
 ```
 
 ---
@@ -106,17 +105,9 @@ flowchart LR
 - **Conversation-First Controls**: Native GFM Markdown (tables, headings, copyable horizontal code blocks), collapsed reasoning/tool trace rows, mid-run steering (`steer`), active-turn interrupt (`interrupt`), and up to 5 file/image attachments (`<= 10 MiB` each).
 - **Safe Approvals & Deliverables**: File-change and command approvals open in a dedicated bottom sheet displaying the exact reason, scope, and complete readable diff (`<= 64 KiB`); verified workspace file downloads (up to 256 MiB via `If-Match`) open natively or via Android Share Sheet.
 
-### Optional On-Device OPL App Core (`localHost`)
-
-- **Signed Linux ARM64 Runtime**: Installs verified `opl-studio-android` runtime tarballs (`Ed25519` SSHSIG manifest verification paired with single-pass streaming SHA-256 extraction) into app-private POSIX storage (`context.filesDir`).
-- **Dual-Backend Execution (`Codex` + `Antigravity CLI`)**: Runs official `codex app-server` alongside native `agy` (`OPL_AGY_BIN=/opt/agy/bin/agy`) backed by one OPL Gateway account sign-in (`POST /api/opl-runtime/gateway-account-login`).
-- **Remotely Reachable Tablet Node**: Automatically bridges live Android DNS (`/etc/resolv.conf`), auto-probes PRoot `seccomp` acceleration, persists `NODE_COMPILE_CACHE` across boots, pairs with `link.medopl.com`, and accepts remote sessions over the same `Noise_IK` protocol.
-- **Private Storage Bridge (`DocumentsProvider` & SAF)**: Exposes local node workspaces safely to the Android Files app without executing builds or Git on `/sdcard` FUSE.
-
 ### Standalone Over-the-Air (OTA) Updates
 
-- **In-App APK Updater (`base` & `localHost`)**: Checks GitHub Releases over an HTTPS-only host allowlist, verifies exact byte length, `SHA-256` digest, and pinned maintainer signing certificate (`PINNED_RELEASE_CERT_SHA256`), then hands off cleanly to Android's package installer.
-- **Online Runtime Updater (`localHost`)**: Checks, downloads, verifies via Ed25519 SSHSIG, extracts in a single pass, and maintains a `previous` slot for atomic rollback on failure.
+- **In-App APK Updater (`app-base-release.apk`)**: Checks GitHub Releases over an HTTPS-only host allowlist (with rate-limit-resilient `releases.atom` + `expanded_assets` fallback), verifies exact byte length, `SHA-256` digest, and pinned maintainer signing certificate (`PINNED_RELEASE_CERT_SHA256`), then hands off cleanly to Android's package installer.
 
 ---
 
@@ -137,13 +128,13 @@ Each computer Host (and the optional Android `localHost` node) exposes only the 
 
 1. **Install OPL Link on Android**:
    - **Recommended for cloud-only mobile use**: Open [`https://remote.medopl.com`](https://remote.medopl.com) in Chrome and select **Add to Home Screen**.
-   - **Native APK**: Download [`app-base-release.apk`](https://github.com/gaofeng21cn/opl-link-android/releases/latest) (Remote Companion) or [`app-localHost-release.apk`](https://github.com/gaofeng21cn/opl-link-android/releases/latest) (includes Local Host runtime support) along with `SHA256SUMS.txt` from [GitHub Releases](https://github.com/gaofeng21cn/opl-link-android/releases):
+   - **Native APK**: Download [`app-base-release.apk`](https://github.com/gaofeng21cn/opl-link-android/releases/latest) along with `SHA256SUMS.txt` from [GitHub Releases](https://github.com/gaofeng21cn/opl-link-android/releases):
      ```sh
      shasum -a 256 -c SHA256SUMS.txt --ignore-missing
      ```
-2. **Start a Host** (or enable the on-device node on `localHost`):
+2. **Start a Host**:
    - On Mac/Linux, install **[OPL Fleet Bridge](https://github.com/gaofeng21cn/opl-fleet-bridge)** or launch **[One Person Lab App](https://github.com/gaofeng21cn/one-person-lab-app)**.
-   - On an Android tablet running `localHost`, tap **Install / Update Runtime** then **Start Local Node**, and sign into your OPL Gateway account inside the embedded Studio Workbench.
+   - On an Android tablet, install standalone **[One Person Lab Android](https://github.com/gaofeng21cn/one-person-lab-app/tree/main/android)** and enable cross-device remote access.
 3. **Connect Anywhere**:
    - Sign into the same OPL Gateway account inside OPL Link Android, or scan the Host's 120-second pairing QR code and confirm its public-key fingerprint.
    - Check **App Updates** directly inside Settings at any time — no USB connection required for subsequent upgrades.
@@ -169,7 +160,7 @@ Each computer Host (and the optional Android `localHost` node) exposes only the 
 ### Prerequisites & Locked Engineering Baseline
 
 - **Toolchain**: JDK 21, Android SDK (`compileSdk = 35`, `targetSdk = 35`, `minSdk = 29`, primary ABI `arm64-v8a`, mandatory **16 KiB ELF page alignment** for all `.so` libraries), Node.js 22+/24+.
-- **Modules**: `:app` (`base` vs `localHost` flavors), `:core:link-protocol` (pure JVM, zero `android.*` imports), `:core:link-transport` (`Noise_IK`, WebRTC `DataChannel`, `AppUpdater`), `:core:local-runtime` (`localHost` only — PRoot, SSHSIG verifier, `RuntimeOnlineUpdater`), `:feature:companion-ui` (Compose Material 3 Adaptive).
+- **Modules**: `:app` (`base` pure remote APK), `:core:link-protocol` (pure JVM, zero `android.*` imports), `:core:link-transport` (`Noise_IK`, WebRTC `DataChannel`, `AppUpdater`), `:feature:companion-ui` (Compose Material 3 Adaptive).
 - **Icons**: Launcher resources sync directly from the official OPL Link iOS Liquid Glass icon via [`scripts/android/sync-launcher-icon.sh`](scripts/android/sync-launcher-icon.sh).
 
 ### Local Verification
@@ -182,12 +173,12 @@ export ANDROID_HOME=/path/to/android-sdk
 npm test
 
 # 2. Run unit test suites
-./gradlew :core:link-protocol:test :core:link-transport:testDebugUnitTest :core:local-runtime:testDebugUnitTest :feature:companion-ui:testDebugUnitTest
+./gradlew :core:link-protocol:test :core:link-transport:testDebugUnitTest :feature:companion-ui:testDebugUnitTest
 
-# 3. Compile both flavors
-./gradlew :app:compileBaseDebugKotlin :app:compileLocalHostDebugKotlin
+# 3. Compile pure remote debug APK
+./gradlew :app:assembleBaseDebug
 
-# 4. Build release APKs and verify 16 KiB ELF/ZIP alignment
+# 4. Build signed release APK and verify zero-PRoot & 16 KiB ELF/ZIP alignment
 ./scripts/android/build-release.sh
 ```
 
