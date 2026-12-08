@@ -20,6 +20,7 @@ internal fun ConversationPane(
     clearShare: () -> Unit,
     modifier: Modifier = Modifier,
     modelRefreshKey: Any? = null,
+    isSignedIn: Boolean = false,
 ) {
     val target = model.target
     val connection = model.connection
@@ -81,7 +82,7 @@ internal fun ConversationPane(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                 )
             }
-            target == null -> EmptySelection(hostTitle, Modifier.weight(1f))
+            target == null -> EmptySelection(hostTitle, isSignedIn, Modifier.weight(1f))
             else -> EmptyConversation(
                 hostTitle = hostTitle,
                 target = target,
@@ -362,7 +363,7 @@ private fun LoadingConversation() {
 }
 
 @Composable
-private fun EmptySelection(hostTitle: String?, modifier: Modifier = Modifier) {
+private fun EmptySelection(hostTitle: String?, isSignedIn: Boolean, modifier: Modifier = Modifier) {
     Column(
         modifier.fillMaxSize().padding(32.dp),
         verticalArrangement = Arrangement.Center,
@@ -384,8 +385,11 @@ private fun EmptySelection(hostTitle: String?, modifier: Modifier = Modifier) {
                     style = MaterialTheme.typography.titleMedium,
                 )
                 Text(
-                    if (hostTitle != null) "可从左侧会话列表打开历史任务，或点击「新对话」直接选择 Codex 或 Antigravity 模型发起任务。"
-                    else "点击右上角登录后，即可通过端到端加密通道连接你的电脑或 Android 平板上的 One Person Lab。",
+                    when {
+                        hostTitle != null -> "可从左侧会话列表打开历史任务，或点击「新对话」直接选择 Codex 或 Antigravity 模型发起任务。"
+                        isSignedIn -> "已登录 OPL Gateway。请在左侧设备栏选择你的电脑或 Android 平板，或点击右上角「账号」管理配对设备。"
+                        else -> "点击右上角「登录 OPL」后，即可通过端到端加密通道连接你的电脑或 Android 平板上的 One Person Lab。"
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

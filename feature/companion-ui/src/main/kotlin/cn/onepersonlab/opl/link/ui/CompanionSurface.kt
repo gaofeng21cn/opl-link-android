@@ -157,14 +157,24 @@ fun AppRoot(
                                 shape = RoundedCornerShape(999.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant,
                             ) {
-                                Text(
-                                    host.name,
+                                Row(
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    HostDeviceGlyph(
+                                        hostName = host.name,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(13.dp),
+                                    )
+                                    Text(
+                                        host.name,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
                     }
@@ -247,6 +257,7 @@ fun AppRoot(
                         },
                         modifier = Modifier.fillMaxSize(),
                         modelRefreshKey = Pair(gatewayProfile?.id, model.harnesses.size),
+                        isSignedIn = gatewayProfile != null,
                     )
                 } else DirectoryPane(
                     model,
@@ -292,6 +303,7 @@ fun AppRoot(
                             },
                             modifier = Modifier.weight(1f).fillMaxHeight(),
                             modelRefreshKey = Pair(gatewayProfile?.id, model.harnesses.size),
+                            isSignedIn = gatewayProfile != null,
                         )
                     } else if (selected == null || target?.thread == null) {
                         DirectoryPane(
@@ -317,6 +329,7 @@ fun AppRoot(
                             },
                             modifier = Modifier.weight(1f).fillMaxHeight(),
                             modelRefreshKey = Pair(gatewayProfile?.id, model.harnesses.size),
+                            isSignedIn = gatewayProfile != null,
                         )
                     }
                 }
@@ -750,6 +763,7 @@ internal fun formatCompactTokens(tokens: Long): String = when {
     else -> tokens.toString()
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun GatewayAccountCard(
     profile: GatewayProfile?,
@@ -771,11 +785,11 @@ private fun GatewayAccountCard(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Box(
                     modifier = Modifier
-                        .size(if (compact) 32.dp else 28.dp)
+                        .size(if (compact) 30.dp else 26.dp)
                         .background(
                             if (profile != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
                             CircleShape,
@@ -788,32 +802,31 @@ private fun GatewayAccountCard(
                         color = if (profile != null) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text(
-                        profile?.label ?: "登录 OPL Gateway",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        when {
-                            profile != null && profile.email.isNotBlank() && profile.email != profile.label -> profile.email
-                            profile != null -> "点击管理账号与配额"
-                            else -> "登录后同步远程设备与额度用量"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                Text(
+                    profile?.label ?: "登录 OPL Gateway",
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 Text(
                     if (profile != null) "账号 ›" else "登录 ›",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
                 )
             }
+            Text(
+                when {
+                    profile != null && profile.email.isNotBlank() && profile.email != profile.label -> profile.email
+                    profile != null -> "点击管理账号与配额"
+                    else -> "登录后同步远程设备与额度用量"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
             if (profile != null) {
                 val currency = usage?.currency ?: profile.currency
                 Row(
@@ -842,13 +855,27 @@ private fun GatewayAccountCard(
                 }
                 val groups = usage?.activeGroups.orEmpty()
                 if (groups.isNotEmpty()) {
-                    Text(
-                        "可用分组：${groups.joinToString(" · ")}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        groups.forEach { group ->
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                            ) {
+                                Text(
+                                    group,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
