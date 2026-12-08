@@ -80,8 +80,17 @@ object AndroidRuntimeArtifactVerifier {
         signatureBytes: ByteArray,
         archive: File,
         destination: File,
+    ): Manifest = verifyAndExtractManifest(
+        verifySignedManifest(manifestBytes, signatureBytes),
+        archive,
+        destination,
+    )
+
+    internal fun verifyAndExtractManifest(
+        manifest: Manifest,
+        archive: File,
+        destination: File,
     ): Manifest {
-        val manifest = verifySignedManifest(manifestBytes, signatureBytes)
         require(archive.isFile && archive.length() == manifest.artifactBytes) {
             "Runtime artifact length does not match its signed manifest"
         }
@@ -106,7 +115,12 @@ object AndroidRuntimeArtifactVerifier {
                     }
                 }
                 val digesting = DigestInputStream(counting, digest)
-                GZIPInputStream(digesting, 256 * 1024).use { gzip ->
+                val nonClosing = object : FilterInputStream(digesting) {
+                    override fun close() {
+                        // Keep digesting open so trailing gzip bytes can be drained into SHA-256.
+                    }
+                }
+                GZIPInputStream(nonClosing, 256 * 1024).use { gzip ->
                     extractVerifiedTarStream(gzip, manifest, destination)
                 }
                 // Drain any trailing bytes (gzip padding/stream end) so SHA-256 covers the full file.
@@ -683,5 +697,5 @@ object AndroidRuntimeArtifactVerifier {
     private const val SYMBOLIC_LINK = '2'.code
     private const val DIRECTORY = '5'.code
     private const val PAX_LOCAL = 'x'.code
-        private const val EXECUTE_MODE_MASK = 0b001_001_001L
+    private const val EXECUTE_MODE_MASK = 0b001_001_001L
 }
