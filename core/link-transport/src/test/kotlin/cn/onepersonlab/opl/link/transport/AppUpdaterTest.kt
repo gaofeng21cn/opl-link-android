@@ -48,6 +48,7 @@ class AppUpdaterTest {
         AppUpdater.requireAllowlistedHttpsUrl("https://api.github.com/repos/gaofeng21cn/opl-link-android/releases")
         AppUpdater.requireAllowlistedHttpsUrl("https://objects.githubusercontent.com/github-production-release-asset/123")
         AppUpdater.requireAllowlistedHttpsUrl("https://release-assets.githubusercontent.com/asset")
+        AppUpdater.requireAllowlistedHttpsUrl("https://dl.medopl.com/android/app-base-release.apk")
         assertThrows(IllegalArgumentException::class.java) {
             AppUpdater.requireAllowlistedHttpsUrl("http://github.com/gaofeng21cn/opl-link-android")
         }

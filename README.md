@@ -182,6 +182,8 @@ npm test
 ./scripts/android/build-release.sh
 ```
 
+> Release automation: on-demand GitHub Releases (`v*` tags + `.github/workflows/release-android.yml`) build and verify `app-base-release.apk` + `SHA256SUMS.txt`. In-app OTA updates verify HTTPS allowlists (`github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com`, `dl.medopl.com`), SHA-256 digests, and pinned APK signing certificates.
+
 ### Engineering Documentation Index
 
 | Document | Purpose |

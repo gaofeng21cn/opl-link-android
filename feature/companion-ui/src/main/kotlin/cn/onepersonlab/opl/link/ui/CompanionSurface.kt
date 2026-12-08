@@ -249,8 +249,14 @@ fun AppRoot(
                         modelRefreshKey = Pair(gatewayProfile?.id, model.harnesses.size),
                     )
                 } else DirectoryPane(
-                    model, model::newConversation,
-                    { showConnections = true }, Modifier.fillMaxSize(),
+                    model,
+                    model::newConversation,
+                    { showConnections = true },
+                    gatewayProfile,
+                    gatewayUsage,
+                    { showConnections = true },
+                    showAccountCard = true,
+                    Modifier.fillMaxSize(),
                 )
             } else {
                 val narrow = !expanded
@@ -259,6 +265,7 @@ fun AppRoot(
                         hosts = model.pairedHosts,
                         selected = selected,
                         profile = gatewayProfile,
+                        usage = gatewayUsage,
                         onSelect = model::selectHost,
                         onOpenAccount = { showConnections = true },
                         narrow = narrow,
@@ -268,6 +275,10 @@ fun AppRoot(
                             model,
                             model::newConversation,
                             { showConnections = true },
+                            gatewayProfile,
+                            gatewayUsage,
+                            { showConnections = true },
+                            showAccountCard = false,
                             Modifier.width(340.dp).fillMaxHeight(),
                         )
                         VerticalDivider(Modifier.fillMaxHeight().width(1.dp))
@@ -284,8 +295,14 @@ fun AppRoot(
                         )
                     } else if (selected == null || target?.thread == null) {
                         DirectoryPane(
-                            model, model::newConversation,
-                            { showConnections = true }, Modifier.fillMaxSize(),
+                            model,
+                            model::newConversation,
+                            { showConnections = true },
+                            gatewayProfile,
+                            gatewayUsage,
+                            { showConnections = true },
+                            showAccountCard = true,
+                            Modifier.fillMaxSize(),
                         )
                     } else {
                         ThreadListPane(model, Modifier.width(286.dp).fillMaxHeight())
@@ -658,16 +675,198 @@ private fun DesktopMonitorGlyph(color: androidx.compose.ui.graphics.Color, modif
 }
 
 @Composable
+private fun HostDeviceGlyph(
+    hostName: String,
+    color: androidx.compose.ui.graphics.Color,
+    modifier: Modifier = Modifier.size(20.dp),
+) {
+    val looksLikeTabletOrPhone = hostName.contains("android", ignoreCase = true) ||
+        hostName.contains("pad", ignoreCase = true) ||
+        hostName.contains("tablet", ignoreCase = true) ||
+        hostName.contains("xiaomi", ignoreCase = true)
+    if (looksLikeTabletOrPhone) {
+        Canvas(modifier) {
+            val stroke = 2.dp.toPx()
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(size.width * 0.14f, size.height * 0.14f),
+                size = Size(size.width * 0.72f, size.height * 0.72f),
+                cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
+                style = Stroke(width = stroke),
+            )
+            drawLine(
+                color = color,
+                start = Offset(size.width * 0.40f, size.height * 0.74f),
+                end = Offset(size.width * 0.60f, size.height * 0.74f),
+                strokeWidth = stroke,
+            )
+        }
+    } else {
+        DesktopMonitorGlyph(color = color, modifier = modifier)
+    }
+}
+
+@Composable
+private fun AccountStatPill(
+    label: String,
+    value: String,
+    highlighted: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = if (highlighted) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f)
+        } else {
+            MaterialTheme.colorScheme.surface.copy(alpha = 0.90f)
+        },
+        modifier = modifier,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+            verticalArrangement = Arrangement.spacedBy(1.dp),
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+            Text(
+                value,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = if (highlighted) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+internal fun formatCompactTokens(tokens: Long): String = when {
+    tokens >= 1_000_000L -> String.format(Locale.US, "%.1fM", tokens / 1_000_000.0)
+    tokens >= 1_000L -> String.format(Locale.US, "%.0fK", tokens / 1_000.0)
+    else -> tokens.toString()
+}
+
+@Composable
+private fun GatewayAccountCard(
+    profile: GatewayProfile?,
+    usage: GatewayUsageSummary?,
+    onOpenAccount: () -> Unit,
+    compact: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        onClick = onOpenAccount,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = if (compact) 14.dp else 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(if (compact) 32.dp else 28.dp)
+                        .background(
+                            if (profile != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                            CircleShape,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        (profile?.label?.take(1) ?: "O").uppercase(Locale.ROOT),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (profile != null) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        profile?.label ?: "登录 OPL Gateway",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        when {
+                            profile != null && profile.email.isNotBlank() && profile.email != profile.label -> profile.email
+                            profile != null -> "点击管理账号与配额"
+                            else -> "登录后同步远程设备与额度用量"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text(
+                    if (profile != null) "账号 ›" else "登录 ›",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            if (profile != null) {
+                val currency = usage?.currency ?: profile.currency
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    AccountStatPill(
+                        label = "余额",
+                        value = formatQuotaAmount(profile.balance, currency),
+                        highlighted = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    val todayValue = buildString {
+                        append(formatQuotaAmount(usage?.todayCost, currency))
+                        usage?.todayTokens?.let { tokens ->
+                            append(" · ")
+                            append(formatCompactTokens(tokens))
+                        }
+                    }
+                    AccountStatPill(
+                        label = "今日用量",
+                        value = todayValue,
+                        highlighted = false,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                val groups = usage?.activeGroups.orEmpty()
+                if (groups.isNotEmpty()) {
+                    Text(
+                        "可用分组：${groups.joinToString(" · ")}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun HostRail(
     hosts: List<HostRef>,
     selected: HostRef?,
     profile: GatewayProfile?,
+    usage: GatewayUsageSummary?,
     onSelect: (HostRef) -> Unit,
     onOpenAccount: () -> Unit,
     narrow: Boolean,
 ) {
     NavigationRail(
-        modifier = Modifier.width(if (narrow) 76.dp else 220.dp).fillMaxHeight(),
+        modifier = Modifier.width(if (narrow) 76.dp else 244.dp).fillMaxHeight(),
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
         Column(Modifier.fillMaxHeight().padding(vertical = 8.dp)) {
@@ -686,7 +885,7 @@ private fun HostRail(
                         onClick = { onSelect(host) },
                         icon = {
                             val tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                            DesktopMonitorGlyph(tint)
+                            HostDeviceGlyph(host.name, tint)
                         },
                         label = {
                             Text(
@@ -701,30 +900,13 @@ private fun HostRail(
                 }
             }
             if (!narrow) {
-                Surface(
-                    onClick = onOpenAccount,
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-                ) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            profile?.label ?: "未登录 OPL 账号",
-                            style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            if (profile?.balance != null) "余额 ${formatQuotaAmount(profile.balance, profile.currency)}"
-                            else if (profile != null) profile.email
-                            else "点击登录或扫码配对",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
+                GatewayAccountCard(
+                    profile = profile,
+                    usage = usage,
+                    onOpenAccount = onOpenAccount,
+                    compact = false,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
             }
         }
     }
@@ -735,9 +917,22 @@ private fun DirectoryPane(
     model: CompanionModel,
     onNew: (Harness) -> Unit,
     openConnections: () -> Unit,
+    profile: GatewayProfile?,
+    usage: GatewayUsageSummary?,
+    onOpenAccount: () -> Unit,
+    showAccountCard: Boolean,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier.padding(horizontal = 16.dp)) {
+        if (showAccountCard) {
+            GatewayAccountCard(
+                profile = profile,
+                usage = usage,
+                onOpenAccount = onOpenAccount,
+                compact = true,
+                modifier = Modifier.padding(top = 8.dp, bottom = 6.dp),
+            )
+        }
         HostAndHarnessSelector(model, onNew)
         if (model.selectedHost == null) EmptyState(
             "连接一台电脑", "这里会显示远端 Mac、Linux 或平板 One Person Lab 上的 Codex、Claude Code、Antigravity 与 DeepSeek 会话。", "连接设备", openConnections,

@@ -218,4 +218,31 @@ class OwnerProjectionTest {
         assertTrue(Harness.filterSortRank("codex") < Harness.filterSortRank("claude"))
         assertTrue(Harness.filterSortRank("claude") < Harness.filterSortRank("antigravity"))
     }
+
+    @Test
+    fun sanitizeUserMessageBodyStripsHandoffAndTimeContextWhilePreservingUserLines() {
+        val raw = """
+            [Application time context: 2026-12-09T00:00:00Z]
+
+            <opl_cross_backend_handoff>
+            Previous Gemini conversation summary
+            </opl_cross_backend_handoff>
+
+            <opl_runtime_capabilities>
+            {"tools":true}
+            </opl_runtime_capabilities>
+
+            测试
+            第二行内容
+        """.trimIndent()
+
+        val sanitized = CanonicalThread.sanitizeUserMessageBody(raw)
+        assertEquals("测试\n第二行内容", sanitized.text)
+        assertTrue(sanitized.hadCrossBackendHandoff)
+        assertEquals("测试", CanonicalThread.sanitizeDisplayText(raw))
+
+        val plain = CanonicalThread.sanitizeUserMessageBody("普通消息\n不触发修改")
+        assertEquals("普通消息\n不触发修改", plain.text)
+        assertFalse(plain.hadCrossBackendHandoff)
+    }
 }

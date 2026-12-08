@@ -103,16 +103,34 @@ private fun TimelineItem(threadId: String, row: MessageRow, readItem: (String, S
         message -> colors.surface
         else -> colors.surfaceVariant
     }
+    val sanitizedUser = remember(value, user) {
+        if (user) CanonicalThread.sanitizeUserMessageBody(itemBody(value)) else null
+    }
     Surface(modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth(), color = color, shape = MaterialTheme.shapes.medium) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (user) Text(title, style = MaterialTheme.typography.labelLarge)
+            if (user) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(title, style = MaterialTheme.typography.labelLarge)
+                    if (sanitizedUser?.hadCrossBackendHandoff == true) {
+                        Text(
+                            "已自动续接前序模型上下文",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSecondaryContainer.copy(alpha = 0.72f),
+                        )
+                    }
+                }
+            }
             if (!message) {
                 TextButton(onClick = { expanded = !expanded }, modifier = Modifier.align(Alignment.Start)) {
                     Text((if (expanded) "收起" else "展开") + " · " + title)
                 }
             }
             if (message || expanded) {
-                val body = remember(value) { itemBody(value) }
+                val body = sanitizedUser?.text ?: remember(value) { itemBody(value) }
                 if (body.isNotBlank()) {
                     if (user) SelectionContainer { Text(body) }
                     else if (message) MarkdownText(body)
