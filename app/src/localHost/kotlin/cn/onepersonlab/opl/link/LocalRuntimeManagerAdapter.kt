@@ -1,26 +1,30 @@
 package cn.onepersonlab.opl.link
 
 import android.content.Context
-import cn.onepersonlab.opl.link.transport.LinkRepository
-import cn.onepersonlab.opl.link.transport.LocalHostCredentials
-import cn.onepersonlab.opl.link.runtime.AndroidLocalRuntimeManager
+import cn.onepersonlab.opl.link.runtime.LocalRemoteAccessStatus
 import cn.onepersonlab.opl.link.runtime.LocalRuntimeOwner
 import cn.onepersonlab.opl.link.runtime.LocalStudioAuthorization
+import cn.onepersonlab.opl.link.runtime.RuntimeOnlineCandidate
+import cn.onepersonlab.opl.link.runtime.RuntimeOnlineUpdater
 import cn.onepersonlab.opl.link.runtime.authorizeLocalHost
+import cn.onepersonlab.opl.link.transport.LinkRepository
+import cn.onepersonlab.opl.link.transport.LocalHostCredentials
 import cn.onepersonlab.opl.link.ui.LocalHostRuntimeManager
 import cn.onepersonlab.opl.link.ui.LocalHostRuntimeSnapshot
 import cn.onepersonlab.opl.link.ui.LocalHostRuntimeStatus
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 
 /** Bridges the localHost-only runtime module into the common UI without leaking it into base. */
 class LocalRuntimeManagerAdapter(context: Context, private val repository: LinkRepository) : LocalHostRuntimeManager {
     private val appContext = context.applicationContext
     private val manager = LocalRuntimeOwner.manager(appContext)
     private val _state = MutableStateFlow(map(manager.snapshot()))
+    @Volatile private var remoteAccess: LocalRemoteAccessStatus? = null
+    @Volatile private var onlineCandidate: RuntimeOnlineCandidate? = null
 
     override val state: StateFlow<LocalHostRuntimeSnapshot> = _state.asStateFlow()
 
@@ -32,11 +36,13 @@ class LocalRuntimeManagerAdapter(context: Context, private val repository: LinkR
 
     override suspend fun refresh() = withContext(Dispatchers.IO) {
         val snapshot = manager.refresh()
-        _state.value = if (snapshot.status == cn.onepersonlab.opl.link.runtime.LocalRuntimeStatus.RUNNING) {
-            restoreLocalHost(snapshot)
+        if (snapshot.status == cn.onepersonlab.opl.link.runtime.LocalRuntimeStatus.RUNNING) {
+            remoteAccess = runCatching { manager.remoteAccessStatus() }.getOrNull()
+            _state.value = restoreLocalHost(snapshot)
         } else {
+            remoteAccess = null
             repository.deactivateLocalHost()
-            map(snapshot)
+            _state.value = map(snapshot)
         }
     }
 
@@ -54,10 +60,11 @@ class LocalRuntimeManagerAdapter(context: Context, private val repository: LinkR
             val restored = registerLocalHost(before)
             if (restored.status == LocalHostRuntimeStatus.RUNNING) {
                 LocalRuntimeForegroundService.runtimeStarted(appContext)
+                remoteAccess = runCatching { manager.remoteAccessStatus() }.getOrNull()
             } else {
                 LocalRuntimeForegroundService.runtimeStartFailed(appContext)
             }
-            _state.value = restored
+            _state.value = mapWithExtras(restored)
             return@withContext
         }
 
@@ -67,11 +74,13 @@ class LocalRuntimeManagerAdapter(context: Context, private val repository: LinkR
             registerLocalHost(snapshot).also { registered ->
                 if (registered.status == LocalHostRuntimeStatus.RUNNING) {
                     LocalRuntimeForegroundService.runtimeStarted(appContext)
+                    remoteAccess = runCatching { manager.remoteAccessStatus() }.getOrNull()
                 } else {
                     LocalRuntimeForegroundService.runtimeStartFailed(appContext)
                 }
-            }
+            }.let(::mapWithExtras)
         } else {
+            remoteAccess = null
             repository.deactivateLocalHost()
             LocalRuntimeForegroundService.runtimeStartFailed(appContext)
             map(snapshot)
@@ -80,11 +89,118 @@ class LocalRuntimeManagerAdapter(context: Context, private val repository: LinkR
 
     override suspend fun stop() = withContext(Dispatchers.IO) {
         try {
+            remoteAccess = null
             _state.value = map(manager.stop())
         } finally {
             repository.deactivateLocalHost()
             LocalRuntimeForegroundService.runtimeStopped(appContext)
         }
+    }
+
+    override suspend fun checkRuntimeUpdate() = withContext(Dispatchers.IO) {
+        _state.value = _state.value.copy(updateMessage = "正在检查运行环境更新…")
+        val found = runCatching { RuntimeOnlineUpdater.checkLatest(manager.activeManifest()) }.getOrNull()
+        onlineCandidate = found
+        _state.value = _state.value.copy(
+            availableVersion = found?.takeIf { !it.alreadyInstalled }?.manifest?.studioVersion,
+            updateMessage = when {
+                found == null -> "暂未获取到已签名 Linux ARM64 运行时。"
+                found.alreadyInstalled -> "当前运行时（v${found.manifest.studioVersion}）已是最新已签名版本。"
+                else -> "发现新版运行时 v${found.manifest.studioVersion}（${found.manifest.artifactBytes / (1024 * 1024)} MB）。"
+            },
+        )
+    }
+
+    override suspend fun installOnlineRuntime() = withContext(Dispatchers.IO) {
+        val candidate = onlineCandidate ?: RuntimeOnlineUpdater.checkLatest(manager.activeManifest()).also {
+            onlineCandidate = it
+        }
+        if (candidate == null) {
+            _state.value = _state.value.copy(updateMessage = "未找到可用的已签名运行时发布。")
+            return@withContext
+        }
+        if (candidate.alreadyInstalled && manager.refresh().status != cn.onepersonlab.opl.link.runtime.LocalRuntimeStatus.NOT_INSTALLED) {
+            _state.value = _state.value.copy(updateMessage = "当前运行时已安装且校验一致。")
+            return@withContext
+        }
+        val wasRunning = manager.snapshot().status == cn.onepersonlab.opl.link.runtime.LocalRuntimeStatus.RUNNING
+        if (wasRunning) {
+            repository.deactivateLocalHost()
+            manager.stop()
+            LocalRuntimeForegroundService.runtimeStopped(appContext)
+        }
+        _state.value = _state.value.copy(updateProgress = 0f, updateMessage = "准备下载 v${candidate.manifest.studioVersion}…")
+        try {
+            val result = RuntimeOnlineUpdater.downloadAndInstall(manager, appContext.cacheDir, candidate) { stage, done, total ->
+                val ratio = if (total > 0L) (done.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+                val text = if (stage == "verifying") {
+                    "正在单遍流式验签与解包…"
+                } else {
+                    "正在下载运行时：${done / (1024 * 1024)} / ${total / (1024 * 1024)} MB"
+                }
+                _state.value = _state.value.copy(updateProgress = ratio, updateMessage = text)
+            }
+            onlineCandidate = null
+            _state.value = map(result).copy(
+                updateProgress = null,
+                updateMessage = if (result.status == cn.onepersonlab.opl.link.runtime.LocalRuntimeStatus.VERIFIED) {
+                    "运行时 v${result.version} 安装并验签完成。"
+                } else result.detail,
+            )
+            if (wasRunning && result.status == cn.onepersonlab.opl.link.runtime.LocalRuntimeStatus.VERIFIED) {
+                start()
+            }
+        } catch (error: Throwable) {
+            _state.value = map(manager.refresh()).copy(
+                updateProgress = null,
+                updateMessage = "在线安装失败：${error.message ?: error::class.java.simpleName}",
+            )
+        }
+    }
+
+    override suspend fun rollbackRuntime() = withContext(Dispatchers.IO) {
+        val wasRunning = manager.snapshot().status == cn.onepersonlab.opl.link.runtime.LocalRuntimeStatus.RUNNING
+        if (wasRunning) {
+            repository.deactivateLocalHost()
+            manager.stop()
+            LocalRuntimeForegroundService.runtimeStopped(appContext)
+        }
+        val rolled = manager.rollback()
+        _state.value = map(rolled).copy(updateMessage = rolled.detail)
+        if (wasRunning && rolled.status == cn.onepersonlab.opl.link.runtime.LocalRuntimeStatus.VERIFIED) {
+            start()
+        }
+    }
+
+    override suspend fun refreshRemoteAccess() = withContext(Dispatchers.IO) {
+        remoteAccess = runCatching { manager.remoteAccessStatus() }.getOrNull()
+        _state.value = mapWithExtras(_state.value)
+    }
+
+    override suspend fun setRemoteAccess(enabled: Boolean) {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                remoteAccess = manager.setRemoteAccess(enabled)
+                _state.value = mapWithExtras(_state.value).copy(
+                    updateMessage = if (enabled) "已尝试开启本机远程访问。" else "已关闭本机远程访问。",
+                )
+            }.onFailure { err ->
+                _state.value = _state.value.copy(
+                    updateMessage = err.message ?: "切换本机远程访问失败，请先在「首次配置 / 工作台」登录 OPL 账号。",
+                )
+            }
+        }
+    }
+
+    override suspend fun createRemotePairing(): Pair<String, String>? = withContext(Dispatchers.IO) {
+        runCatching {
+            val pairing = manager.createRemotePairing()
+            pairing.link to pairing.fingerprint
+        }.onFailure { err ->
+            _state.value = _state.value.copy(
+                updateMessage = err.message ?: "生成远程配对链接失败，请先开启本机远程访问。",
+            )
+        }.getOrNull()
     }
 
     private fun restoreLocalHost(snapshot: cn.onepersonlab.opl.link.runtime.LocalRuntimeSnapshot): LocalHostRuntimeSnapshot {
@@ -127,7 +243,7 @@ class LocalRuntimeManagerAdapter(context: Context, private val repository: LinkR
         }
     }
 
-    private fun map(snapshot: cn.onepersonlab.opl.link.runtime.LocalRuntimeSnapshot) =
+    private fun map(snapshot: cn.onepersonlab.opl.link.runtime.LocalRuntimeSnapshot): LocalHostRuntimeSnapshot =
         LocalHostRuntimeSnapshot(
             status = when (snapshot.status) {
                 cn.onepersonlab.opl.link.runtime.LocalRuntimeStatus.NOT_INSTALLED -> LocalHostRuntimeStatus.NOT_INSTALLED
@@ -138,5 +254,21 @@ class LocalRuntimeManagerAdapter(context: Context, private val repository: LinkR
             detail = snapshot.detail,
             version = snapshot.version,
             canStart = snapshot.status == cn.onepersonlab.opl.link.runtime.LocalRuntimeStatus.VERIFIED,
+            previousVersion = snapshot.previousVersion,
+            seccompAccelerated = snapshot.seccompAccelerated,
+            remoteStatus = remoteAccess?.status,
+            remoteEnabled = remoteAccess?.enabled == true,
+            remoteReasonCode = remoteAccess?.reasonCode,
+            remoteDeviceCount = remoteAccess?.deviceCount ?: 0,
+            updateProgress = _state.value.updateProgress,
+            updateMessage = _state.value.updateMessage,
+            availableVersion = _state.value.availableVersion,
         )
+
+    private fun mapWithExtras(snapshot: LocalHostRuntimeSnapshot): LocalHostRuntimeSnapshot = snapshot.copy(
+        remoteStatus = remoteAccess?.status,
+        remoteEnabled = remoteAccess?.enabled == true,
+        remoteReasonCode = remoteAccess?.reasonCode,
+        remoteDeviceCount = remoteAccess?.deviceCount ?: 0,
+    )
 }

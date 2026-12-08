@@ -208,7 +208,7 @@ internal class LoopbackStudioRoute(client: OkHttpClient, internal val port: Int)
         const val MAX_HANDLES = 16
         const val MAX_REQUEST_BYTES = 1024 * 1024
         const val MAX_RESPONSE_BYTES = 64L * 1024 * 1024
-        const val MAX_READ_BYTES = 64 * 1024
+        const val MAX_READ_BYTES = 256 * 1024
         const val MAX_PATH_BYTES = 8192
         const val MAX_REQUEST_HEADERS = 16
         const val MAX_REQUEST_HEADERS_BYTES = 32 * 1024

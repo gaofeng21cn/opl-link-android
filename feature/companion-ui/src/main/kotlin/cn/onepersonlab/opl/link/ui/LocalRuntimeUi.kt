@@ -15,6 +15,18 @@ interface LocalHostRuntimeManager {
 
     suspend fun stop()
 
+    suspend fun checkRuntimeUpdate() {}
+
+    suspend fun installOnlineRuntime() {}
+
+    suspend fun rollbackRuntime() {}
+
+    suspend fun refreshRemoteAccess() {}
+
+    suspend fun setRemoteAccess(enabled: Boolean) {}
+
+    suspend fun createRemotePairing(): Pair<String, String>? = null
+
     @Composable
     fun Workbench(onClose: () -> Unit, onboarding: Boolean)
 }
@@ -31,6 +43,15 @@ data class LocalHostRuntimeSnapshot(
     val detail: String,
     val version: String? = null,
     val canStart: Boolean = false,
+    val previousVersion: String? = null,
+    val seccompAccelerated: Boolean? = null,
+    val remoteStatus: String? = null,
+    val remoteEnabled: Boolean = false,
+    val remoteReasonCode: String? = null,
+    val remoteDeviceCount: Int = 0,
+    val updateProgress: Float? = null,
+    val updateMessage: String? = null,
+    val availableVersion: String? = null,
 )
 
 /** Fail-closed adapter if a localHost runtime binding cannot be loaded. */

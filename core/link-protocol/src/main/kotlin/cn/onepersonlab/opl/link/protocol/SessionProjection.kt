@@ -110,6 +110,8 @@ data class CanonicalThread(
 }
 
 object CanonicalDirectory {
+    private val threadComparator = compareByDescending<CanonicalThread>(CanonicalThread::updatedAtMillis)
+
     fun decode(value: JsonValue): List<CanonicalThread> {
         val rows = (value as? JsonValue.Array)?.values ?: (value["data"] as? JsonValue.Array)?.values.orEmpty()
         val unique = linkedMapOf<Pair<String, String>, CanonicalThread>()
@@ -124,11 +126,29 @@ object CanonicalDirectory {
                 unique[thread.ownerKey] = thread
             }
         }
-        return unique.values.toList()
+        return unique.values.sortedWith(threadComparator)
     }
 
-    fun group(threads: List<CanonicalThread>): Map<ProjectIdentity, List<CanonicalThread>> =
-        threads.groupBy(CanonicalThread::project)
+    fun group(threads: List<CanonicalThread>): Map<ProjectIdentity, List<CanonicalThread>> {
+        val grouped = threads.groupBy(CanonicalThread::project)
+            .mapValues { (_, list) -> list.sortedWith(threadComparator) }
+        return grouped.entries.sortedWith { left, right ->
+            val leftTemp = left.key == ProjectIdentity.Temporary
+            val rightTemp = right.key == ProjectIdentity.Temporary
+            if (leftTemp != rightTemp) return@sortedWith if (leftTemp) 1 else -1
+            val leftMax = left.value.firstOrNull()?.updatedAtMillis ?: BigDecimal.ZERO
+            val rightMax = right.value.firstOrNull()?.updatedAtMillis ?: BigDecimal.ZERO
+            val timeCmp = rightMax.compareTo(leftMax)
+            if (timeCmp != 0) return@sortedWith timeCmp
+            projectSortKey(left.key).compareTo(projectSortKey(right.key))
+        }.associateTo(linkedMapOf()) { it.key to it.value }
+    }
+
+    private fun projectSortKey(project: ProjectIdentity): String = when (project) {
+        is ProjectIdentity.Canonical -> "0:${project.id}"
+        is ProjectIdentity.Workspace -> "1:${project.path}"
+        ProjectIdentity.Temporary -> "2:temporary"
+    }
 }
 
 /** New epochs keep reading state and invalidate delayed responses from the old connection. */

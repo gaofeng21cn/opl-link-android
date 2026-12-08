@@ -1,5 +1,6 @@
 package cn.onepersonlab.opl.link.ui
 
+import android.util.LruCache
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -56,7 +57,7 @@ internal fun ThreadReader(
             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Top),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            items(rows, key = MessageRow::key) { row ->
+            items(rows, key = MessageRow::key, contentType = { it.item["type"]?.string ?: "item" }) { row ->
                 TimelineItem(thread.canonicalThreadId, row, readItem)
             }
             if (thread.snapshot["hasOlderTurns"]?.boolean == true) {
@@ -172,73 +173,87 @@ private sealed interface ReadingBlock {
 }
 
 private val tableDivider = Regex(":?-{3,}:?")
+private val tablePipeSplit = Regex("(?<!\\\\)\\|")
 private val listPrefix = Regex("^(\\s*)([-+*]|\\d+\\.)\\s+(.*)$")
 private val heading = Regex("^(#{1,6})\\s+(.*)$")
-private fun tableCells(line: String): List<String> = line.trim().removePrefix("|").removeSuffix("|")
-    .split(Regex("(?<!\\\\)\\|")).map { it.trim().replace("\\|", "|") }
+private val blockCache = object : LruCache<String, List<ReadingBlock>>(64) {}
+private val inlineCache = object : LruCache<String, AnnotatedString>(256) {}
 
-private fun readingBlocks(value: String): List<ReadingBlock> = buildList {
-    val lines = value.lineSequence().toList()
-    val paragraph = mutableListOf<String>()
-    fun flush() {
-        if (paragraph.isNotEmpty()) add(ReadingBlock.Paragraph(paragraph.joinToString("\n")))
-        paragraph.clear()
-    }
-    var at = 0
-    while (at < lines.size) {
-        val line = lines[at++]
-        val trimmed = line.trimStart()
-        val fenceChar = trimmed.firstOrNull()
-        val fence = trimmed.takeWhile { it == fenceChar }
-        val title = heading.matchEntire(trimmed)
-        when {
-            (fenceChar == '`' || fenceChar == '~') && fence.length >= 3 -> {
-                flush()
-                val code = mutableListOf<String>()
-                while (at < lines.size) {
-                    val bodyLine = lines[at++]
-                    val marker = bodyLine.trim()
-                    if (marker.length >= fence.length && marker.all { it == fenceChar }) break
-                    code += bodyLine
-                }
-                add(ReadingBlock.Code(code.joinToString("\n"), trimmed.drop(fence.length).trim()))
-            }
-            '|' in line && at < lines.size && tableCells(lines[at]).all { tableDivider.matches(it) } -> {
-                flush()
-                at++
-                val table = mutableListOf(tableCells(line))
-                while (at < lines.size && '|' in lines[at]) table += listOf(tableCells(lines[at++]))
-                add(ReadingBlock.Table(table))
-            }
-            title != null -> { flush(); add(ReadingBlock.Heading(title.groupValues[2], title.groupValues[1].length)) }
-            trimmed.isBlank() -> flush()
-            else -> {
-                val bullet = listPrefix.matchEntire(line)
-                if (bullet == null) paragraph += line
-                else {
+private fun tableCells(line: String): List<String> = line.trim().removePrefix("|").removeSuffix("|")
+    .split(tablePipeSplit).map { it.trim().replace("\\|", "|") }
+
+private fun readingBlocks(value: String): List<ReadingBlock> {
+    if (value.length <= 32_768) blockCache.get(value)?.let { return it }
+    val computed = buildList {
+        val lines = value.lineSequence().toList()
+        val paragraph = mutableListOf<String>()
+        fun flush() {
+            if (paragraph.isNotEmpty()) add(ReadingBlock.Paragraph(paragraph.joinToString("\n")))
+            paragraph.clear()
+        }
+        var at = 0
+        while (at < lines.size) {
+            val line = lines[at++]
+            val trimmed = line.trimStart()
+            val fenceChar = trimmed.firstOrNull()
+            val fence = trimmed.takeWhile { it == fenceChar }
+            val title = heading.matchEntire(trimmed)
+            when {
+                (fenceChar == '`' || fenceChar == '~') && fence.length >= 3 -> {
                     flush()
-                    val prefix = if (bullet.groupValues[2].first().isDigit()) bullet.groupValues[2] else "•"
-                    add(ReadingBlock.Paragraph(bullet.groupValues[1] + prefix + " " + bullet.groupValues[3]))
+                    val code = mutableListOf<String>()
+                    while (at < lines.size) {
+                        val bodyLine = lines[at++]
+                        val marker = bodyLine.trim()
+                        if (marker.length >= fence.length && marker.all { it == fenceChar }) break
+                        code += bodyLine
+                    }
+                    add(ReadingBlock.Code(code.joinToString("\n"), trimmed.drop(fence.length).trim()))
+                }
+                '|' in line && at < lines.size && tableCells(lines[at]).all { tableDivider.matches(it) } -> {
+                    flush()
+                    at++
+                    val table = mutableListOf(tableCells(line))
+                    while (at < lines.size && '|' in lines[at]) table += listOf(tableCells(lines[at++]))
+                    add(ReadingBlock.Table(table))
+                }
+                title != null -> { flush(); add(ReadingBlock.Heading(title.groupValues[2], title.groupValues[1].length)) }
+                trimmed.isBlank() -> flush()
+                else -> {
+                    val bullet = listPrefix.matchEntire(line)
+                    if (bullet == null) paragraph += line
+                    else {
+                        flush()
+                        val prefix = if (bullet.groupValues[2].first().isDigit()) bullet.groupValues[2] else "•"
+                        add(ReadingBlock.Paragraph(bullet.groupValues[1] + prefix + " " + bullet.groupValues[3]))
+                    }
                 }
             }
         }
+        flush()
     }
-    flush()
+    if (value.length <= 32_768) blockCache.put(value, computed)
+    return computed
 }
 
 private val inlineMarkdown = Regex("""\*\*([^*\n]+)\*\*|`([^`\n]+)`|\[([^]\n]+)]\(([^)\n]+)\)""")
-private fun inlineText(value: String) = buildAnnotatedString {
-    var at = 0
-    for (match in inlineMarkdown.findAll(value)) {
-        append(value.substring(at, match.range.first))
-        when {
-            match.groups[1] != null -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(match.groupValues[1]) }
-            match.groups[2] != null -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) { append(match.groupValues[2]) }
-            else -> { append(match.groupValues[3]); append(" ("); append(match.groupValues[4]); append(")") }
+private fun inlineText(value: String): AnnotatedString {
+    if (value.length <= 4_096) inlineCache.get(value)?.let { return it }
+    val computed = buildAnnotatedString {
+        var at = 0
+        for (match in inlineMarkdown.findAll(value)) {
+            append(value.substring(at, match.range.first))
+            when {
+                match.groups[1] != null -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(match.groupValues[1]) }
+                match.groups[2] != null -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) { append(match.groupValues[2]) }
+                else -> { append(match.groupValues[3]); append(" ("); append(match.groupValues[4]); append(")") }
+            }
+            at = match.range.last + 1
         }
-        at = match.range.last + 1
+        append(value.substring(at))
     }
-    append(value.substring(at))
+    if (value.length <= 4_096) inlineCache.put(value, computed)
+    return computed
 }
 
 @Composable

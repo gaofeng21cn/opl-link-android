@@ -31,11 +31,11 @@ class RuntimeInstallStore(private val directory: File) {
         val staging = Files.createDirectory(File(directory, ".staging-$id").toPath()).toFile()
         val version = "runtime-${parsed.studioVersion}-${parsed.artifactSha256}"
         val target = File(directory, "$version@$id")
+        val previousActiveName = readValidActiveName()
         try {
             val archive = File(staging, parsed.artifactName)
             copyBounded(sourceArchive, archive, parsed.artifactBytes)
-            val verified = AndroidRuntimeArtifactVerifier.verify(manifest, signature, archive)
-            AndroidRuntimeArtifactVerifier.extract(verified, File(staging, "rootfs"))
+            AndroidRuntimeArtifactVerifier.verifyAndExtract(manifest, signature, archive, File(staging, "rootfs"))
             Files.deleteIfExists(archive.toPath())
             File(staging, "manifest.json").writeBytes(manifest)
             File(staging, "manifest.json.sig").writeBytes(signature)
@@ -43,7 +43,12 @@ class RuntimeInstallStore(private val directory: File) {
             // Keep the serving directory intact until the complete new copy has its own pointer.
             Files.move(staging.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
             try {
-                writeActive(target.name)
+                writePointer(ACTIVE_POINTER, target.name)
+                if (previousActiveName != null && previousActiveName != target.name &&
+                    !previousActiveName.startsWith("$version@")
+                ) {
+                    writePointer(PREVIOUS_POINTER, previousActiveName)
+                }
             } catch (error: Throwable) {
                 deleteRuntimeTree(target.toPath())
                 throw error
@@ -52,9 +57,10 @@ class RuntimeInstallStore(private val directory: File) {
             deleteRuntimeTree(staging.toPath())
         }
 
-        // Reap duplicate copies of this release. A cleanup failure can be retried independently
-        // of the already committed pointer, and older releases remain available for rollback.
+        // Reap duplicate copies of this release and any older versions beyond active + previous.
         try {
+            val activeName = target.name
+            val previousName = readPointer(PREVIOUS_POINTER)
             val legacyName = "runtime-${parsed.studioVersion}-${parsed.artifactSha256.take(16)}"
             for (file in entries()) {
                 if (file == target) continue
@@ -62,7 +68,9 @@ class RuntimeInstallStore(private val directory: File) {
                 val sameLegacyRelease = file.name == legacyName && Files.isDirectory(file.toPath(), NOFOLLOW_LINKS) &&
                     runCatching { readMetadata(File(file, "manifest.json"), MANIFEST_LIMIT).contentEquals(manifest) }
                         .getOrDefault(false)
-                if (sameRelease || sameLegacyRelease) deleteRuntimeTree(file.toPath())
+                val staleSuperseded = VERSION.matches(file.name) && file.name != activeName && file.name != previousName &&
+                    previousName != null
+                if (sameRelease || sameLegacyRelease || staleSuperseded) deleteRuntimeTree(file.toPath())
             }
         } catch (_: IOException) {
             // A subsequent import or uninstall also removes these retired copies.
@@ -75,30 +83,35 @@ class RuntimeInstallStore(private val directory: File) {
 
     fun active(): InstalledRuntime? = synchronized(lock) {
         if (!requireStoreDirectory()) return null
-        val pointer = File(directory, "active")
-        if (!Files.exists(pointer.toPath(), NOFOLLOW_LINKS)) return null
-        val version = readMetadata(pointer, POINTER_LIMIT).toString(Charsets.US_ASCII).removeSuffix("\n")
-        val match = requireNotNull(VERSION.matchEntire(version)) { "Runtime active pointer is invalid" }
-        val target = File(directory, version)
-        require(Files.isDirectory(target.toPath(), NOFOLLOW_LINKS)) { "Active runtime directory is missing" }
-        val manifest = readMetadata(File(target, "manifest.json"), MANIFEST_LIMIT)
-        val signature = readMetadata(File(target, "manifest.json.sig"), SIGNATURE_LIMIT)
-        val parsed = AndroidRuntimeArtifactVerifier.verifySignedManifest(manifest, signature)
-        val storedDigest = match.groupValues[2].ifEmpty { match.groupValues[3] }
-        require(match.groupValues[1] == parsed.studioVersion && parsed.artifactSha256.startsWith(storedDigest)) {
-            "Runtime directory does not match its signed identity"
+        val version = readPointer(ACTIVE_POINTER) ?: return null
+        return loadRuntime(version, "Runtime active pointer is invalid")
+    }
+
+    fun previousVersion(): String? = synchronized(lock) {
+        if (!requireStoreDirectory()) return null
+        val version = readPointer(PREVIOUS_POINTER) ?: return null
+        return runCatching { loadRuntime(version, "Runtime previous pointer is invalid").manifest.studioVersion }.getOrNull()
+    }
+
+    fun rollback(): InstalledRuntime? = synchronized(lock) {
+        if (!requireStoreDirectory()) return null
+        val currentName = readPointer(ACTIVE_POINTER)
+        val prevName = readPointer(PREVIOUS_POINTER) ?: return null
+        val previousRuntime = loadRuntime(prevName, "Runtime previous pointer is invalid")
+        writePointer(ACTIVE_POINTER, prevName)
+        if (currentName != null && currentName != prevName && VERSION.matches(currentName)) {
+            writePointer(PREVIOUS_POINTER, currentName)
+        } else {
+            Files.deleteIfExists(File(directory, PREVIOUS_POINTER).toPath())
         }
-        val rootfs = File(target, "rootfs")
-        require(Files.isDirectory(rootfs.toPath(), NOFOLLOW_LINKS)) { "Active runtime rootfs is missing" }
-        val entrypoint = File(rootfs, parsed.entrypoint.removePrefix("/"))
-        require(Files.isRegularFile(entrypoint.toPath(), NOFOLLOW_LINKS)) { "Active runtime entrypoint is missing" }
-        InstalledRuntime(parsed, rootfs)
+        return previousRuntime
     }
 
     fun uninstall() = synchronized(lock) {
         if (!requireStoreDirectory()) return
         val owned = entries().filter { VERSION.matches(it.name) || TEMPORARY.matches(it.name) }
-        Files.deleteIfExists(File(directory, "active").toPath())
+        Files.deleteIfExists(File(directory, ACTIVE_POINTER).toPath())
+        Files.deleteIfExists(File(directory, PREVIOUS_POINTER).toPath())
         for (file in owned) deleteRuntimeTree(file.toPath())
     }
 
@@ -130,14 +143,45 @@ class RuntimeInstallStore(private val directory: File) {
         }
     }
 
-    private fun writeActive(version: String) {
+    private fun readPointer(pointerName: String): String? {
+        val pointer = File(directory, pointerName)
+        if (!Files.exists(pointer.toPath(), NOFOLLOW_LINKS)) return null
+        return readMetadata(pointer, POINTER_LIMIT).toString(Charsets.US_ASCII).removeSuffix("\n")
+    }
+
+    private fun readValidActiveName(): String? {
+        val name = readPointer(ACTIVE_POINTER) ?: return null
+        if (!VERSION.matches(name)) return null
+        val target = File(directory, name)
+        return name.takeIf { Files.isDirectory(target.toPath(), NOFOLLOW_LINKS) }
+    }
+
+    private fun loadRuntime(version: String, errorLabel: String): InstalledRuntime {
+        val match = requireNotNull(VERSION.matchEntire(version)) { errorLabel }
+        val target = File(directory, version)
+        require(Files.isDirectory(target.toPath(), NOFOLLOW_LINKS)) { "Active runtime directory is missing" }
+        val manifest = readMetadata(File(target, "manifest.json"), MANIFEST_LIMIT)
+        val signature = readMetadata(File(target, "manifest.json.sig"), SIGNATURE_LIMIT)
+        val parsed = AndroidRuntimeArtifactVerifier.verifySignedManifest(manifest, signature)
+        val storedDigest = match.groupValues[2].ifEmpty { match.groupValues[3] }
+        require(match.groupValues[1] == parsed.studioVersion && parsed.artifactSha256.startsWith(storedDigest)) {
+            "Runtime directory does not match its signed identity"
+        }
+        val rootfs = File(target, "rootfs")
+        require(Files.isDirectory(rootfs.toPath(), NOFOLLOW_LINKS)) { "Active runtime rootfs is missing" }
+        val entrypoint = File(rootfs, parsed.entrypoint.removePrefix("/"))
+        require(Files.isRegularFile(entrypoint.toPath(), NOFOLLOW_LINKS)) { "Active runtime entrypoint is missing" }
+        return InstalledRuntime(parsed, rootfs)
+    }
+
+    private fun writePointer(pointerName: String, version: String) {
         val temporary = File(directory, ".active-${UUID.randomUUID()}")
         try {
             FileOutputStream(temporary).use {
                 it.write("$version\n".toByteArray(Charsets.US_ASCII))
                 it.fd.sync()
             }
-            Files.move(temporary.toPath(), File(directory, "active").toPath(),
+            Files.move(temporary.toPath(), File(directory, pointerName).toPath(),
                 StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         } finally {
             Files.deleteIfExists(temporary.toPath())
@@ -166,6 +210,8 @@ class RuntimeInstallStore(private val directory: File) {
     private companion object {
         // The import activity and the service share a process and construct separate stores.
         val lock = Any()
+        const val ACTIVE_POINTER = "active"
+        const val PREVIOUS_POINTER = "previous"
         const val MANIFEST_LIMIT = 64 * 1024
         const val SIGNATURE_LIMIT = 16 * 1024
         const val POINTER_LIMIT = 256

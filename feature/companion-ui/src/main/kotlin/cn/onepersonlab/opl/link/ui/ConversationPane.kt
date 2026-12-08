@@ -190,7 +190,7 @@ private fun ConversationHeader(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val displayHarnessName = harness?.let { harnessDisplayName(it.id, it.name) }
+            val displayHarnessName = harness?.executionDisplayName
             Text(thread?.title ?: displayHarnessName ?: "选择对话", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
             if (thread != null && connection != null) LinkFilesButton(connection, thread)
             if (model.loading) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
@@ -218,7 +218,7 @@ private fun ConversationHeader(
                 (value as? JsonValue.Array)?.values?.any { it.string?.contains("running", true) == true } == true
             } == true
         if (thread != null && harness != null) {
-            val displayHarnessName = harnessDisplayName(harness.id, harness.name)
+            val displayHarnessName = harness.executionDisplayName
             val label = when {
                 !harness.online -> "电脑暂时离线"
                 thread.readOnly -> "只读监看 · $displayHarnessName"
@@ -292,7 +292,17 @@ private fun Composer(
                 }
             }
         }
-        if (connection != null) ModelPicker(connection, harness, connection.capabilities.legacyStudio, choice) { choice = it }
+        if (connection != null) {
+            if (harness.supportsModels) {
+                ModelPicker(connection, harness, connection.capabilities.legacyStudio, choice) { choice = it }
+            } else {
+                Text(
+                    "${harness.executionDisplayName} · ${harness.modelBehaviorDescription}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
         PhoneAttachmentPicker(attachments, onAttachmentsChange, enabled = enabled)
         val active = model.detail?.snapshot?.get("status")?.get("type")?.string == "active"
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

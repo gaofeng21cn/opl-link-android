@@ -5,12 +5,15 @@ import cn.onepersonlab.opl.link.protocol.RemoteWire
 import cn.onepersonlab.opl.link.protocol.WireException
 import org.bouncycastle.crypto.params.Ed25519PublicKeyParameters
 import org.bouncycastle.crypto.signers.Ed25519Signer
+import java.io.FilterInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
 import java.io.OutputStream
+import java.lang.reflect.Method
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
+import java.security.DigestInputStream
 import java.security.MessageDigest
 import java.util.Base64
 import java.util.zip.GZIPInputStream
@@ -29,6 +32,13 @@ object AndroidRuntimeArtifactVerifier {
     private val signerKey = Base64.getDecoder().decode(
         "AAAAC3NzaC1lZDI1NTE5AAAAIJmVHoVORamPHEt9wkflSyh5aY9N3SAvbQ1vPdjrMU8/",
     )
+
+    private val osChmodMethod: Method? by lazy {
+        runCatching {
+            Class.forName("android.system.Os")
+                .getMethod("chmod", String::class.java, Int::class.javaPrimitiveType)
+        }.getOrNull()
+    }
 
     data class Manifest(
         val artifactName: String,
@@ -60,6 +70,80 @@ object AndroidRuntimeArtifactVerifier {
     }
 
     /**
+     * Single-pass verification + extraction into a private staging [destination].
+     * Computes SHA-256 and total byte count over the exact stream read while unpacking,
+     * validates all tar headers, paths, symlinks, required entrypoints, expanded length,
+     * and artifact length/digest before returning, deleting [destination] on any failure.
+     */
+    fun verifyAndExtract(
+        manifestBytes: ByteArray,
+        signatureBytes: ByteArray,
+        archive: File,
+        destination: File,
+    ): Manifest = verifyAndExtractManifest(
+        verifySignedManifest(manifestBytes, signatureBytes),
+        archive,
+        destination,
+    )
+
+    internal fun verifyAndExtractManifest(
+        manifest: Manifest,
+        archive: File,
+        destination: File,
+    ): Manifest {
+        require(archive.isFile && archive.length() == manifest.artifactBytes) {
+            "Runtime artifact length does not match its signed manifest"
+        }
+        require(archive.length() <= ARTIFACT_LIMIT) { "Runtime artifact exceeds the size limit" }
+        require(!destination.exists()) { "Runtime destination already exists" }
+        require(destination.mkdirs() && destination.isDirectory) { "Cannot create runtime destination" }
+        try {
+            val digest = MessageDigest.getInstance("SHA-256")
+            var compressedRead = 0L
+            archive.inputStream().buffered(256 * 1024).use { raw ->
+                val counting = object : FilterInputStream(raw) {
+                    override fun read(): Int {
+                        val value = super.read()
+                        if (value >= 0) compressedRead++
+                        return value
+                    }
+
+                    override fun read(b: ByteArray, off: Int, len: Int): Int {
+                        val count = super.read(b, off, len)
+                        if (count > 0) compressedRead += count
+                        return count
+                    }
+                }
+                val digesting = DigestInputStream(counting, digest)
+                val nonClosing = object : FilterInputStream(digesting) {
+                    override fun close() {
+                        // Keep digesting open so trailing gzip bytes can be drained into SHA-256.
+                    }
+                }
+                GZIPInputStream(nonClosing, 256 * 1024).use { gzip ->
+                    extractVerifiedTarStream(gzip, manifest, destination)
+                }
+                // Drain any trailing bytes (gzip padding/stream end) so SHA-256 covers the full file.
+                val tail = ByteArray(4096)
+                while (digesting.read(tail) >= 0) {
+                    require(compressedRead <= ARTIFACT_LIMIT) { "Runtime artifact exceeds the size limit" }
+                }
+            }
+            require(compressedRead == manifest.artifactBytes) {
+                "Runtime artifact length does not match its signed manifest"
+            }
+            val actualSha = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            require(actualSha == manifest.artifactSha256) {
+                "Runtime artifact digest does not match its signed manifest"
+            }
+            return manifest
+        } catch (error: Throwable) {
+            deleteRuntimeTree(destination.toPath())
+            throw error
+        }
+    }
+
+    /**
      * Extracts an archive that has already passed [verify] into a new private directory.
      * The archive is parsed again while writing so a caller cannot substitute a different
      * file between verification and installation. Every parent is checked for symlinks.
@@ -68,59 +152,75 @@ object AndroidRuntimeArtifactVerifier {
         require(!destination.exists()) { "Runtime destination already exists" }
         require(destination.mkdirs() && destination.isDirectory) { "Cannot create runtime destination" }
         try {
-            verified.archive.inputStream().use { input ->
-                GZIPInputStream(input.buffered(), 64 * 1024).use { gzip ->
-                    val tar = TarReader(gzip, verified.manifest.rootfsBytes)
-                    var pendingPax: PaxOverrides? = null
-                    while (true) {
-                        val block = tar.readBlockOrEnd() ?: break
-                        val header = parseHeader(block, pendingPax)
-                        if (header.type == PAX_LOCAL) {
-                            require(pendingPax == null) { "Consecutive runtime PAX headers are unsupported" }
-                            pendingPax = parsePaxOverrides(tar.readEntry(header.size))
-                            tar.skipPadding(header.size)
-                            continue
-                        }
-                        val path = normalizeTarPath(pendingPax?.path ?: header.path, header.type)
-                        val linkTarget = pendingPax?.linkTarget ?: header.linkTarget
-                        require(pendingPax?.linkTarget == null || header.type == SYMBOLIC_LINK) {
-                            "Runtime PAX link target is attached to a non-symlink entry"
-                        }
-                        val output = safeOutput(destination, path)
-                        when (header.type) {
-                            REGULAR_FILE -> {
-                                require(output.parentFile?.let(::ensureDirectory) == true)
-                                output.outputStream().use { tar.copyEntry(header.size, it) }
-                                applyArchiveMode(output, header.mode)
-                            }
-                            DIRECTORY -> {
-                                require(header.size == 0L) { "Runtime directory entry has file data" }
-                                require(ensureDirectory(output))
-                                applyArchiveMode(output, header.mode)
-                            }
-                            SYMBOLIC_LINK -> {
-                                require(header.size == 0L) { "Runtime symlink entry has file data" }
-                                validateSymlinkTarget(path, linkTarget)
-                                require(output.parentFile?.let(::ensureDirectory) == true)
-                                require(!output.exists() && !java.nio.file.Files.isSymbolicLink(output.toPath())) {
-                                    "Runtime extraction target already exists"
-                                }
-                                java.nio.file.Files.createSymbolicLink(output.toPath(), java.nio.file.Path.of(linkTarget))
-                            }
-                            else -> throw WireException("Unsupported runtime archive entry type")
-                        }
-                        tar.skipPadding(header.size)
-                        pendingPax = null
-                    }
-                    require(pendingPax == null) { "Runtime tar ends after a PAX header" }
-                    require(tar.expandedBytes == verified.manifest.rootfsBytes) {
-                        "Expanded runtime archive length does not match its signed manifest"
-                    }
+            verified.archive.inputStream().buffered(256 * 1024).use { input ->
+                GZIPInputStream(input, 256 * 1024).use { gzip ->
+                    extractVerifiedTarStream(gzip, verified.manifest, destination)
                 }
             }
         } catch (error: Throwable) {
             deleteRuntimeTree(destination.toPath())
             throw error
+        }
+    }
+
+    private fun extractVerifiedTarStream(gzip: InputStream, manifest: Manifest, destination: File) {
+        val tar = TarReader(gzip, manifest.rootfsBytes)
+        val entries = HashSet<String>()
+        val required = setOf(
+            manifest.entrypoint.removePrefix("/"),
+            "usr/local/bin/node",
+            "opt/codex/bin/codex",
+        )
+        val found = HashSet<String>()
+        var pendingPax: PaxOverrides? = null
+        while (true) {
+            val block = tar.readBlockOrEnd() ?: break
+            val header = parseHeader(block, pendingPax)
+            if (header.type == PAX_LOCAL) {
+                require(pendingPax == null) { "Consecutive runtime PAX headers are unsupported" }
+                pendingPax = parsePaxOverrides(tar.readEntry(header.size))
+                tar.skipPadding(header.size)
+                continue
+            }
+            val path = normalizeTarPath(pendingPax?.path ?: header.path, header.type)
+            val linkTarget = pendingPax?.linkTarget ?: header.linkTarget
+            require(pendingPax?.linkTarget == null || header.type == SYMBOLIC_LINK) {
+                "Runtime PAX link target is attached to a non-symlink entry"
+            }
+            require(entries.size < MAX_ENTRIES) { "Runtime archive has too many entries" }
+            require(entries.add(path)) { "Duplicate runtime archive entry" }
+            val output = safeOutput(destination, path)
+            when (header.type) {
+                REGULAR_FILE -> {
+                    require(output.parentFile?.let(::ensureDirectory) == true)
+                    output.outputStream().buffered(64 * 1024).use { tar.copyEntry(header.size, it) }
+                    applyArchiveMode(output, header.mode)
+                    if (path in required) found.add(path)
+                }
+                DIRECTORY -> {
+                    require(header.size == 0L) { "Runtime directory entry has file data" }
+                    require(ensureDirectory(output))
+                    applyArchiveMode(output, header.mode)
+                }
+                SYMBOLIC_LINK -> {
+                    require(header.size == 0L) { "Runtime symlink entry has file data" }
+                    validateSymlinkTarget(path, linkTarget)
+                    require(output.parentFile?.let(::ensureDirectory) == true)
+                    require(!output.exists() && !java.nio.file.Files.isSymbolicLink(output.toPath())) {
+                        "Runtime extraction target already exists"
+                    }
+                    java.nio.file.Files.createSymbolicLink(output.toPath(), java.nio.file.Path.of(linkTarget))
+                    if (path in required) found.add(path)
+                }
+                else -> throw WireException("Unsupported runtime archive entry type")
+            }
+            tar.skipPadding(header.size)
+            pendingPax = null
+        }
+        require(pendingPax == null) { "Runtime tar ends after a PAX header" }
+        require(found.containsAll(required)) { "Runtime archive is missing required entrypoints" }
+        require(tar.expandedBytes == manifest.rootfsBytes) {
+            "Expanded runtime archive length does not match its signed manifest"
         }
     }
 
@@ -401,9 +501,8 @@ object AndroidRuntimeArtifactVerifier {
     private fun applyArchiveMode(file: File, mode: Long) {
         val permissions = (mode and 0x1ff).toInt()
         val chmod = runCatching {
-            val os = Class.forName("android.system.Os")
-            os.getMethod("chmod", String::class.java, Int::class.javaPrimitiveType)
-                .invoke(null, file.absolutePath, permissions)
+            osChmodMethod?.invoke(null, file.absolutePath, permissions)
+                ?: error("Os.chmod unavailable")
         }
         if (chmod.isFailure) {
             if ((mode and EXECUTE_MODE_MASK) != 0L) {
@@ -497,36 +596,37 @@ object AndroidRuntimeArtifactVerifier {
     private class TarReader(private val input: InputStream, private val maxExpandedBytes: Long) {
         private var expanded = 0L
         private var ended = false
+        private val ioBuffer = ByteArray(256 * 1024)
+        private val headerBlock = ByteArray(512)
+        private val zeroBlock = ByteArray(512)
 
         val expandedBytes: Long get() = expanded
 
         fun readBlockOrEnd(): ByteArray? {
             if (ended) return null
-            val block = ByteArray(512)
             val first = input.read()
             if (first < 0) throw WireException("Runtime tar has no end marker")
-            block[0] = first.toByte()
-            readFully(block, 1, 511)
+            headerBlock[0] = first.toByte()
+            readFully(headerBlock, 1, 511)
             addExpanded(512)
-            if (block.all { it == 0.toByte() }) {
+            if (headerBlock.all { it == 0.toByte() }) {
                 ended = true
                 validateTrailingZeroes()
                 return null
             }
-            return block
+            return headerBlock
         }
 
         private fun validateTrailingZeroes() {
-            val block = ByteArray(512)
             while (true) {
                 val first = input.read()
                 if (first < 0) return
-                block[0] = first.toByte()
+                zeroBlock[0] = first.toByte()
                 var position = 1
-                while (position < block.size) {
-                    val count = input.read(block, position, block.size - position)
+                while (position < zeroBlock.size) {
+                    val count = input.read(zeroBlock, position, zeroBlock.size - position)
                     if (count < 0) {
-                        require(block.copyOfRange(0, position).all { it == 0.toByte() }) {
+                        require(zeroBlock.copyOfRange(0, position).all { it == 0.toByte() }) {
                             "Runtime tar has non-zero data after its end marker"
                         }
                         addExpanded(position.toLong())
@@ -534,19 +634,18 @@ object AndroidRuntimeArtifactVerifier {
                     }
                     position += count
                 }
-                require(block.all { it == 0.toByte() }) {
+                require(zeroBlock.all { it == 0.toByte() }) {
                     "Runtime tar has non-zero data after its end marker"
                 }
-                addExpanded(block.size.toLong())
+                addExpanded(zeroBlock.size.toLong())
             }
         }
 
         fun skipEntry(size: Long) {
             var remaining = size
-            val buffer = ByteArray(64 * 1024)
             while (remaining > 0) {
-                val count = minOf(buffer.size.toLong(), remaining).toInt()
-                readFully(buffer, 0, count)
+                val count = minOf(ioBuffer.size.toLong(), remaining).toInt()
+                readFully(ioBuffer, 0, count)
                 remaining -= count
                 addExpanded(count.toLong())
             }
@@ -554,11 +653,10 @@ object AndroidRuntimeArtifactVerifier {
 
         fun copyEntry(size: Long, output: OutputStream) {
             var remaining = size
-            val buffer = ByteArray(64 * 1024)
             while (remaining > 0) {
-                val count = minOf(buffer.size.toLong(), remaining).toInt()
-                readFully(buffer, 0, count)
-                output.write(buffer, 0, count)
+                val count = minOf(ioBuffer.size.toLong(), remaining).toInt()
+                readFully(ioBuffer, 0, count)
+                output.write(ioBuffer, 0, count)
                 remaining -= count
                 addExpanded(count.toLong())
             }
@@ -599,5 +697,5 @@ object AndroidRuntimeArtifactVerifier {
     private const val SYMBOLIC_LINK = '2'.code
     private const val DIRECTORY = '5'.code
     private const val PAX_LOCAL = 'x'.code
-        private const val EXECUTE_MODE_MASK = 0b001_001_001L
+    private const val EXECUTE_MODE_MASK = 0b001_001_001L
 }

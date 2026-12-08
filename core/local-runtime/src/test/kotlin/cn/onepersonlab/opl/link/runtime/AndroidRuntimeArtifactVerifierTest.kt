@@ -1,12 +1,14 @@
 package cn.onepersonlab.opl.link.runtime
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.security.MessageDigest
 import java.util.zip.GZIPOutputStream
 
 class AndroidRuntimeArtifactVerifierTest {
@@ -182,6 +184,79 @@ class AndroidRuntimeArtifactVerifierTest {
 
         assertEquals("0.1.19", verified.manifest.studioVersion)
         assertEquals(834_893_034L, verified.archive.length())
+    }
+
+    @Test
+    fun singlePassVerifyAndExtractMatchesExpectedBehaviorOnRealArchiveWhenProvided() {
+        val archivePath = System.getenv("OPL_ANDROID_RUNTIME_FIXTURE_ARCHIVE")
+            ?: System.getProperty("opl.android.runtime.archive")
+        assumeTrue("Set OPL_ANDROID_RUNTIME_FIXTURE_ARCHIVE to run the single-pass archive check", !archivePath.isNullOrBlank())
+
+        val destination = File.createTempFile("runtime-singlepass-", "").apply { delete() }
+        try {
+            val extracted = AndroidRuntimeArtifactVerifier.verifyAndExtract(
+                manifestBytes, signatureBytes, File(archivePath!!), destination,
+            )
+            assertEquals("0.1.19", extracted.studioVersion)
+            assertEquals(true, File(destination, "usr/local/bin/node").exists())
+        } finally {
+            destination.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun singlePassVerifyAndExtractVerifiesDigestAndCleansUpOnMismatch() {
+        val archive = gzipTar(
+            entry("usr/", DIRECTORY),
+            entry("usr/local/", DIRECTORY),
+            entry("usr/local/bin/", DIRECTORY),
+            entry("usr/local/bin/opl-android-studio", REGULAR_FILE, "studio".toByteArray()),
+            entry("usr/local/bin/node", REGULAR_FILE, "node".toByteArray()),
+            entry("opt/", DIRECTORY),
+            entry("opt/codex/", DIRECTORY),
+            entry("opt/codex/bin/", DIRECTORY),
+            entry("opt/codex/bin/codex", REGULAR_FILE, "codex".toByteArray()),
+            entry("usr/local/bin/studio-link", SYMBOLIC_LINK, linkTarget = "opl-android-studio"),
+        )
+        val sha256 = MessageDigest.getInstance("SHA-256").digest(archive.bytes)
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        val validManifest = testManifest(archive.expandedBytes).copy(
+            artifactBytes = archive.bytes.size.toLong(),
+            artifactSha256 = sha256,
+        )
+        val wrongDigestManifest = validManifest.copy(artifactSha256 = "f".repeat(64))
+        val archiveFile = File.createTempFile("runtime-singlepass-", ".tar.gz")
+        val destination = File.createTempFile("runtime-singlepass-out-", "").apply { delete() }
+        val badDestination = File.createTempFile("runtime-singlepass-bad-", "").apply { delete() }
+        try {
+            archiveFile.writeBytes(archive.bytes)
+            val result = AndroidRuntimeArtifactVerifier.verifyAndExtractManifest(
+                validManifest,
+                archiveFile,
+                destination,
+            )
+            assertEquals(validManifest, result)
+            assertEquals("studio", File(destination, "usr/local/bin/opl-android-studio").readText())
+            assertEquals("node", File(destination, "usr/local/bin/node").readText())
+            assertEquals(
+                "opl-android-studio",
+                java.nio.file.Files.readSymbolicLink(File(destination, "usr/local/bin/studio-link").toPath()).toString(),
+            )
+
+            val mismatch = assertThrows(IllegalArgumentException::class.java) {
+                AndroidRuntimeArtifactVerifier.verifyAndExtractManifest(
+                    wrongDigestManifest,
+                    archiveFile,
+                    badDestination,
+                )
+            }
+            assertEquals("Runtime artifact digest does not match its signed manifest", mismatch.message)
+            assertFalse(badDestination.exists())
+        } finally {
+            archiveFile.delete()
+            destination.deleteRecursively()
+            badDestination.deleteRecursively()
+        }
     }
 
     private fun fixture(name: String): ByteArray =

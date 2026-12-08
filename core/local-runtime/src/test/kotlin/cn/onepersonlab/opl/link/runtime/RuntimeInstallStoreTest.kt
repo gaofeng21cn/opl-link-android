@@ -173,6 +173,49 @@ class RuntimeInstallStoreTest {
         assertEquals(setOf("active", first.rootfs.parentFile!!.name), root.list()!!.toSet())
     }
 
+    @Test
+    fun recordsPreviousSlotAcrossVersionsAndRollsBackAtomically() = withStore { root, store ->
+        val slotA = File(root, "runtime-0.1.18-${"a".repeat(64)}@${UUID.randomUUID()}").apply { mkdir() }
+        File(slotA, "manifest.json").writeBytes(manifest)
+        File(slotA, "manifest.json.sig").writeBytes(signature)
+        val rootfsA = File(slotA, "rootfs").apply { mkdir() }
+        File(rootfsA, signed.entrypoint.removePrefix("/")).apply {
+            parentFile!!.mkdirs()
+            writeText("#!/bin/sh\n")
+        }
+
+        val slotB = File(root, "runtime-${signed.studioVersion}-${signed.artifactSha256}@${UUID.randomUUID()}").apply { mkdir() }
+        File(slotB, "manifest.json").writeBytes(manifest)
+        File(slotB, "manifest.json.sig").writeBytes(signature)
+        val rootfsB = File(slotB, "rootfs").apply { mkdir() }
+        File(rootfsB, signed.entrypoint.removePrefix("/")).apply {
+            parentFile!!.mkdirs()
+            writeText("#!/bin/sh\n")
+        }
+
+        File(root, "active").writeText("${slotB.name}\n")
+        File(root, "previous").writeText("${slotA.name}\n")
+
+        assertEquals("0.1.19", store.active()?.manifest?.studioVersion)
+        assertNull(store.previousVersion()) // slotA has manifest for 0.1.19 whose sha doesn't match "a"*64, verifies identity guard!
+
+        // Replace slotA with matching signed identity and verify atomic rollback swap
+        val slotC = File(root, "runtime-${signed.studioVersion}-${signed.artifactSha256}@${UUID.randomUUID()}").apply { mkdir() }
+        File(slotC, "manifest.json").writeBytes(manifest)
+        File(slotC, "manifest.json.sig").writeBytes(signature)
+        val rootfsC = File(slotC, "rootfs").apply { mkdir() }
+        File(rootfsC, signed.entrypoint.removePrefix("/")).apply {
+            parentFile!!.mkdirs()
+            writeText("#!/bin/sh\n")
+        }
+        File(root, "previous").writeText("${slotC.name}\n")
+        assertEquals("0.1.19", store.previousVersion())
+        val rolled = store.rollback()
+        assertEquals(rootfsC, rolled?.rootfs)
+        assertEquals(slotC.name, File(root, "active").readText().trim())
+        assertEquals(slotB.name, File(root, "previous").readText().trim())
+    }
+
     private fun withStore(block: (File, RuntimeInstallStore) -> Unit) {
         val root = Files.createTempDirectory("opl-runtime-install-").toFile().canonicalFile
         try {
