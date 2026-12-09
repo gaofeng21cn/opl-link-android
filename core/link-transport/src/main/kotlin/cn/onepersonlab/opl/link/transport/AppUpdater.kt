@@ -425,7 +425,7 @@ class AppUpdater internal constructor(
     companion object {
         internal val REPOS = listOf(
             "gaofeng21cn/opl-link-android",
-            "gaofeng21cn/opl-link",
+            "gaofeng21cn/opl-link-ios",
         )
         internal val RELEASES_API_URLS = REPOS.map {
             "https://api.github.com/repos/$it/releases?per_page=15"

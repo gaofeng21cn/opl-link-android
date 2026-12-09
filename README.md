@@ -69,7 +69,7 @@ OPL Link Android brings your **[One Person Lab](https://github.com/gaofeng21cn/o
 | **Native Remote Companion (`app-base-release.apk`)** | [`app-base-release.apk`](https://github.com/gaofeng21cn/opl-link-android/releases) | Phones, foldables &amp; tablets remotely controlling desktop/Linux/tablet OPL hosts | Pure store-compliant APK (`targetSdk 35`, 16 KiB aligned, zero PRoot), Android Keystore isolation, OPL Gateway quota/usage view, Share Sheet attachments, encrypted offline drafts, built-in OTA updates |
 | **Standalone Tablet/Desktop Host (`One Person Lab`)** | **[`one-person-lab-app/android/`](https://github.com/gaofeng21cn/one-person-lab-app/tree/main/android)** | Running the full OPL Studio core (`Codex` + `Antigravity`) natively on Android tablet hardware | Separate app (`cn.onepersonlab.opl`), 100% fullscreen WebUI, Ed25519 SSHSIG Linux ARM64 runtime + OTA + rollback, controllable remotely from **OPL Link Android** via `link.medopl.com` |
 
-> For iPhone, iPad, and the Relay service, see [`gaofeng21cn/opl-link`](https://github.com/gaofeng21cn/opl-link).
+> For iPhone, iPad, and the Relay service, see [`gaofeng21cn/opl-link-ios`](https://github.com/gaofeng21cn/opl-link-ios).
 
 ---
 
@@ -205,7 +205,7 @@ npm test
 - [Companion Product Contract (`app-remote-companion.json`)](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion.json)
 - [Companion Wire Contract (`app-remote-companion-wire.json`)](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-wire.json)
 - [Internet Access Contract (`app-remote-companion-internet.json`)](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-internet.json)
-- [iOS &amp; Relay Reference Repo (`gaofeng21cn/opl-link`)](https://github.com/gaofeng21cn/opl-link)
+- [iOS &amp; Relay Reference Repo (`gaofeng21cn/opl-link-ios`)](https://github.com/gaofeng21cn/opl-link-ios)
 
 </details>
 

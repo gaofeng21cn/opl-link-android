@@ -11,7 +11,7 @@
     "wire_contract": "https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-wire.json",
     "internet_contract": "https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-internet.json",
     "extensions_contract": "https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-extensions.json",
-    "ios_reference_repo": "https://github.com/gaofeng21cn/opl-link",
+    "ios_reference_repo": "https://github.com/gaofeng21cn/opl-link-ios",
     "universal_host": "https://github.com/gaofeng21cn/one-person-lab-app/blob/main/docs/product/opl-link-universal-host.md"
   },
   "protocol_pin": {

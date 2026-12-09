@@ -4,7 +4,7 @@
 
 ## P2 定位与上游合同
 
-- **非日常维护**：以 [`opl-link`](https://github.com/gaofeng21cn/opl-link)（Cloud P0 / iOS P1）为主，本仓仅按需对齐发版。
+- **非日常维护**：以 [`opl-link-ios`](https://github.com/gaofeng21cn/opl-link-ios)（Cloud P0 / iOS P1）为主，本仓仅按需对齐发版。
 - **上游 SSOT**（[`one-person-lab-app`](https://github.com/gaofeng21cn/one-person-lab-app)，不复制改写）：[产品](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion.json) · [wire](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-wire.json) · [网络](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-internet.json) · [扩展](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-extensions.json) · [规划](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/docs/product/opl-link-android-plan.md)
 
 ## 核心红线

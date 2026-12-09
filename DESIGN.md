@@ -4,7 +4,7 @@ OPL Link 的 iOS、Web 与 Android 客户端共用相同的移动体验方向：
 
 ## 色彩与视觉层级
 
-与 iOS 端 [`opl-link/DESIGN.md`](https://github.com/gaofeng21cn/opl-link/blob/main/DESIGN.md) 保持同一套品牌视觉系统：
+与 iOS 端 [`opl-link-ios/DESIGN.md`](https://github.com/gaofeng21cn/opl-link-ios/blob/main/DESIGN.md) 保持同一套品牌视觉系统：
 
 | 语义角色 | 浅色 (`Light`) | 深色 (`Dark`) | 用途与可访问性约束 |
 | --- | --- | --- | --- |
@@ -17,7 +17,7 @@ OPL Link 的 iOS、Web 与 Android 客户端共用相同的移动体验方向：
 | 待处理琥珀 (`PendingAmber`) | `#946013` | `#E7B768` | 配合文字与图标提示待审批/等待用户回答 |
 
 - **禁绿原则**：设备名称、在线标记、连接状态与运行中状态**严禁使用绿色强调**。连接路径与运行进度使用中性符号（Material Symbols 规范的 link / wifi / 进度指示）+ 明确文字状态表达；用户内容图片与代码语法高亮不受界面限色影响。
-- **自适应应用图标**：源图标与官方 iOS 版对齐，直接复用 `opl-link` 官方 Liquid Glass 应用图标原稿（通过 [`scripts/android/sync-launcher-icon.sh`](scripts/android/sync-launcher-icon.sh) 生成满幅无接缝 Adaptive Icon 前景/渐变背景与传统 `mipmap` 资源，并保留 `monochrome` 适配 Android 13+ 主题图标），严禁包含 DSH Go 商标、拟人角色或任何第三方受限素材。
+- **自适应应用图标**：源图标与官方 iOS 版对齐，直接复用 `opl-link-ios` 官方 Liquid Glass 应用图标原稿（通过 [`scripts/android/sync-launcher-icon.sh`](scripts/android/sync-launcher-icon.sh) 生成满幅无接缝 Adaptive Icon 前景/渐变背景与传统 `mipmap` 资源，并保留 `monochrome` 适配 Android 13+ 主题图标），严禁包含 DSH Go 商标、拟人角色或任何第三方受限素材。
 
 ## WindowSizeClass 三态自适应导航
 

@@ -69,7 +69,7 @@ OPL Link Android 是 **[One Person Lab](https://github.com/gaofeng21cn/one-perso
 | **原生远程伴侣（`app-base-release.apk`）** | [`app-base-release.apk`](https://github.com/gaofeng21cn/opl-link-android/releases) | 手机、折叠屏与平板远程连接所有 OPL 宿主 | 轻量应用商店合规包（`targetSdk 35`、16 KiB 页对齐、无 PRoot）、Keystore 凭据隔离、OPL Gateway 余额用量展示、Share Sheet 分享与内建 APK OTA |
 | **独立安卓全屏工作台（`One Person Lab`）** | **[`one-person-lab-app/android/`](https://github.com/gaofeng21cn/one-person-lab-app/tree/main/android)** | 在安卓平板本机全屏运行完整 OPL App（`Codex` + `Antigravity`） | 独立包名 `cn.onepersonlab.opl`、启动直入全屏 WebUI、Ed25519 SSHSIG 运行时 OTA 与原子回滚，并可被 OPL Link 远控 |
 
-> iPhone / iPad 客户端与 Relay 服务请前往 [`gaofeng21cn/opl-link`](https://github.com/gaofeng21cn/opl-link)。
+> iPhone / iPad 客户端与 Relay 服务请前往 [`gaofeng21cn/opl-link-ios`](https://github.com/gaofeng21cn/opl-link-ios)。
 
 ---
 
@@ -201,7 +201,7 @@ npm test
 - [伴侣产品合同（`app-remote-companion.json`）](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion.json)
 - [业务 Wire 合同（`app-remote-companion-wire.json`）](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-wire.json)
 - [互联网接入合同（`app-remote-companion-internet.json`）](https://github.com/gaofeng21cn/one-person-lab-app/blob/main/contracts/app-remote-companion-internet.json)
-- [同源参考实现（`gaofeng21cn/opl-link`）](https://github.com/gaofeng21cn/opl-link)
+- [同源参考实现（`gaofeng21cn/opl-link-ios`）](https://github.com/gaofeng21cn/opl-link-ios)
 
 </details>
 
