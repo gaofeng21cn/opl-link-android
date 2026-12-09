@@ -10,6 +10,9 @@
   <a href="./README.md"><strong>English</strong></a> | <a href="./README.zh-CN.md">中文</a>
 </p>
 
+> [!IMPORTANT]
+> **Repository Consolidated & Archived**: OPL Link Android (`cn.onepersonlab.opl.link`) has been consolidated into the unified tri-platform monorepo **[`gaofeng21cn/opl-link`](https://github.com/gaofeng21cn/opl-link)** (`android/`), sharing the isomorphic `web/` SPA + `Noise_IK` + WebRTC core with Web (`https://link.medopl.com`) and iOS. New releases (`v0.5.0-beta.1`+) and OTA updates are published from [`gaofeng21cn/opl-link`](https://github.com/gaofeng21cn/opl-link/releases).
+
 <h1 align="center">OPL Link Android</h1>
 
 <p align="center"><strong>Pure End-to-End Encrypted Android Remote Companion for One Person Lab</strong></p>

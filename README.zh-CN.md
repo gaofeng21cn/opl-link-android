@@ -10,6 +10,9 @@
   <a href="./README.md">English</a> | <a href="./README.zh-CN.md"><strong>中文</strong></a>
 </p>
 
+> [!IMPORTANT]
+> **仓库已合并归档**：OPL Link Android（`cn.onepersonlab.opl.link`）现已正式收敛合并至三端同构单仓 **[`gaofeng21cn/opl-link`](https://github.com/gaofeng21cn/opl-link)**（`android/` 目录），与 Web（`https://link.medopl.com`）和 iOS 共享同一套 `web/` 核心。`v0.5.0-beta.1` 及后续所有新版本和自更新（OTA）均改由 [`gaofeng21cn/opl-link`](https://github.com/gaofeng21cn/opl-link/releases) 发布。
+
 <h1 align="center">OPL Link Android</h1>
 
 <p align="center"><strong>纯正轻量、全程端到端加密的 One Person Lab Android 远程伴侣</strong></p>
