@@ -26,7 +26,7 @@ internal class ThreadCacheWindow(
         val response = unwrap(read(query(after = anchor, revision = revision)))
         if (response["unchanged"]?.boolean == true) {
             if (previous == null || revision == null || revision != response["revision"]?.string ||
-                (response["id"] ?: response["threadId"])?.string != threadId) throw WireException("缓存版本与电脑不符")
+                (response["id"] ?: response["threadId"])?.string != threadId) throw WireException("缓存版本与设备不符")
             return previous
         }
         verifySnapshot(response)
@@ -59,7 +59,7 @@ internal class ThreadCacheWindow(
         }
         val combined = page.turns() + tail
         if (!distinct(combined) || combined.size > (page.total() ?: Long.MAX_VALUE) ||
-            page.turns().isEmpty() && page["hasOlderTurns"]?.boolean == true) throw WireException("电脑返回的分页不连续")
+            page.turns().isEmpty() && page["hasOlderTurns"]?.boolean == true) throw WireException("设备返回的分页不连续")
         return merge(previous, combined, page["hasOlderTurns"]?.boolean == true)
     }
 
@@ -83,7 +83,7 @@ internal class ThreadCacheWindow(
     private fun verifySnapshot(value: JsonValue.Object) {
         val thread = CanonicalThread.decode(value)
         if (thread.canonicalThreadId != threadId || thread.harnessId != harnessId || !distinct(value.turns())) {
-            throw WireException("电脑返回了不同的对话或重复轮次")
+            throw WireException("设备返回了不同的对话或重复轮次")
         }
         val turns = value.turns()
         val total = value.total()

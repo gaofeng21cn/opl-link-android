@@ -74,11 +74,20 @@ internal fun ApprovalPanel(
     enabled: Boolean,
     submit: (ApprovalReply) -> Unit,
     dismiss: () -> Unit,
+    onReloadItem: ((String, String, (JsonValue) -> Unit) -> Unit)? = null,
 ) {
     val params = request["params"] ?: JsonValue.Null
     val method = request["method"]?.string
     val belongsToThread = params["threadId"]?.string == thread.canonicalThreadId &&
         (request["harnessId"]?.string ?: "codex") == thread.harnessId
+    var reloadedItem by remember(request["id"], params) { mutableStateOf<JsonValue?>(null) }
+    var reloadBusy by remember(request["id"], params) { mutableStateOf(false) }
+    val effectiveThread = remember(thread, reloadedItem, params) {
+        val loaded = reloadedItem
+        val turnId = params["turnId"]?.string
+        if (loaded == null || turnId.isNullOrBlank()) thread
+        else patchThreadWithReloadedItem(thread, turnId, loaded)
+    }
     val writable = enabled && belongsToThread && !thread.readOnly && request["id"]?.let {
         it is JsonValue.StringValue || it is JsonValue.Number
     } == true
@@ -97,8 +106,27 @@ internal fun ApprovalPanel(
             if (method == questionRequest && belongsToThread) {
                 key(request["id"], params) { Questions(params["questions"].listValues(), writable, ::respond) }
             } else {
-                val presentation = remember(request, params, thread.snapshot) {
-                    evaluateApprovalPresentation(thread, request, params)
+                val presentation = remember(request, params, effectiveThread.snapshot) {
+                    evaluateApprovalPresentation(effectiveThread, request, params)
+                }
+                val reloadTurnId = params["turnId"]?.string
+                val reloadItemId = params["itemId"]?.string
+                fun triggerReload() {
+                    val loader = onReloadItem ?: return
+                    if (reloadBusy || reloadTurnId.isNullOrBlank() || reloadItemId.isNullOrBlank()) return
+                    reloadBusy = true
+                    loader(reloadTurnId, reloadItemId) { response ->
+                        reloadBusy = false
+                        val candidate = response["item"]
+                        if (candidate != null && candidate["id"]?.string == reloadItemId) {
+                            reloadedItem = candidate
+                        }
+                    }
+                }
+                LaunchedEffect(request["id"], params, presentation.showLargeOrIncompleteBanner) {
+                    if (presentation.showLargeOrIncompleteBanner && reloadedItem == null && onReloadItem != null) {
+                        triggerReload()
+                    }
                 }
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(if (belongsToThread && presentation.isApproval) "操作审批" else "请在原设备上处理", style = MaterialTheme.typography.headlineSmall)
@@ -107,12 +135,22 @@ internal fun ApprovalPanel(
                     if (!presentation.command.isNullOrEmpty()) ScopeText(presentation.command)
                     if (presentation.showLargeOrIncompleteBanner) {
                         Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.small) {
-                            Text(
-                                "部分变更内容过长或尚未完整取回，为确保安全暂不支持移动端直接允许，请到原设备查看或拒绝本次操作。",
-                                modifier = Modifier.fillMaxWidth().padding(12.dp),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            )
+                            Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    "部分变更内容过长或尚未完整取回，为确保安全暂不支持移动端直接允许，请到原设备查看或拒绝本次操作。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                )
+                                if (onReloadItem != null && !reloadTurnId.isNullOrBlank() && !reloadItemId.isNullOrBlank()) {
+                                    TextButton(
+                                        onClick = ::triggerReload,
+                                        enabled = !reloadBusy,
+                                        contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp),
+                                    ) {
+                                        Text(if (reloadBusy) "正在重新拉取变更…" else "重新拉取变更")
+                                    }
+                                }
+                            }
                         }
                     }
                     if (method == fileApproval && belongsToThread) presentation.changes.forEach { change ->
@@ -127,13 +165,29 @@ internal fun ApprovalPanel(
                         Button(onClick = { respond(decision("accept")) }, enabled = writable, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("允许本次") }
                     }
                     if (decisionOffered(params, "decline")) {
-                        OutlinedButton(onClick = { respond(decision("decline")) }, enabled = writable, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("拒绝本次") }
+                        OutlinedButton(onClick = { respond(decision("decline")) }, enabled = writable, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("拒绝") }
                     }
                 }
             }
-            TextButton(onClick = dismiss, modifier = Modifier.align(Alignment.End)) { Text("稍后处理") }
+            TextButton(onClick = dismiss, modifier = Modifier.align(Alignment.End)) { Text("稍后") }
         }
     }
+}
+
+private fun patchThreadWithReloadedItem(thread: CanonicalThread, turnId: String, item: JsonValue): CanonicalThread {
+    val root = thread.snapshot as? JsonValue.Object ?: return thread
+    val itemId = item["id"]?.string ?: return thread
+    val turns = (root["turns"] as? JsonValue.Array)?.values ?: return thread
+    val nextTurns = turns.map { turn ->
+        if (turn["id"]?.string != turnId || turn !is JsonValue.Object) turn
+        else {
+            val items = (turn["items"] as? JsonValue.Array)?.values.orEmpty()
+            val idx = items.indexOfFirst { it["id"]?.string == itemId }
+            val nextItems = if (idx >= 0) items.toMutableList().apply { set(idx, item) } else items + item
+            JsonValue.Object(turn.fields + ("items" to JsonValue.Array(nextItems)))
+        }
+    }
+    return thread.copy(snapshot = JsonValue.Object(root.fields + ("turns" to JsonValue.Array(nextTurns))))
 }
 
 private fun decision(value: String) = JsonValue.Object(mapOf("decision" to JsonValue.StringValue(value)))

@@ -42,7 +42,7 @@ class ThreadCache internal constructor(
     fun clear(hostKey: String) = synchronized(epochs) {
         val directory = File(root, digest(hostKey))
         epochs.remove(directory)
-        if (directory.exists() && !directory.deleteRecursively()) throw IOException("无法清理电脑的阅读缓存")
+        if (directory.exists() && !directory.deleteRecursively()) throw IOException("无法清理设备的阅读缓存")
     }
 
     internal fun isCurrent(directory: File, epoch: Any): Boolean = synchronized(epochs) { epochs[directory] === epoch }
@@ -62,7 +62,7 @@ class ThreadCache internal constructor(
     }
 
     internal fun write(directory: File, epoch: Any, name: String, value: JsonValue) = synchronized(epochs) {
-        if (epochs[directory] !== epoch) throw IOException("电脑连接已变化")
+        if (epochs[directory] !== epoch) throw IOException("设备连接已变化")
         try {
             val bytes = RemoteWire.encode(value, maximum = maxBytes)
             val aad = "link-thread-cache.v1/${directory.name}/$name"
@@ -145,7 +145,7 @@ class HostThreadCache internal constructor(
     }
 
     private fun requireCurrent() {
-        if (!cache.isCurrent(directory, epoch)) throw IOException("电脑连接已变化")
+        if (!cache.isCurrent(directory, epoch)) throw IOException("设备连接已变化")
     }
 
     private fun name(harnessId: String, threadId: String): String {

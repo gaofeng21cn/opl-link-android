@@ -28,6 +28,16 @@ import kotlinx.coroutines.launch
 
 private data class MessageRow(val turnId: String, val item: JsonValue, val key: String)
 
+private sealed interface ReaderRow {
+    val key: String
+    data class Message(val row: MessageRow) : ReaderRow {
+        override val key: String get() = row.key
+    }
+    data class ProcessGroup(val items: List<MessageRow>, override val key: String) : ReaderRow
+}
+
+private fun isMessageItem(kind: String?): Boolean = kind in setOf("userMessage", "agentMessage", "assistantMessage")
+
 @Composable
 internal fun ThreadReader(
     thread: CanonicalThread,
@@ -37,12 +47,27 @@ internal fun ThreadReader(
 ) {
     val turns = thread.snapshot["turns"].entries()
     val rows = remember(turns) {
-        turns.flatMapIndexed { turnIndex, turn ->
-            val turnId = turn["id"]?.string.orEmpty()
-            turn["items"].entries().mapIndexed { itemIndex, item ->
-                val itemId = item["id"]?.string
-                val key = if (turnId.isBlank() || itemId.isNullOrBlank()) "index:$turnIndex:$itemIndex" else "id:${turnId.length}:$turnId$itemId"
-                MessageRow(turnId, item, key)
+        buildList {
+            turns.forEachIndexed { turnIndex, turn ->
+                val turnId = turn["id"]?.string.orEmpty()
+                val processBuffer = mutableListOf<MessageRow>()
+                fun flushProcess() {
+                    if (processBuffer.isEmpty()) return
+                    add(ReaderRow.ProcessGroup(processBuffer.toList(), "proc:$turnIndex:${processBuffer.first().key}"))
+                    processBuffer.clear()
+                }
+                turn["items"].entries().forEachIndexed { itemIndex, item ->
+                    val itemId = item["id"]?.string
+                    val key = if (turnId.isBlank() || itemId.isNullOrBlank()) "index:$turnIndex:$itemIndex" else "id:${turnId.length}:$turnId$itemId"
+                    val row = MessageRow(turnId, item, key)
+                    if (isMessageItem(item["type"]?.string)) {
+                        flushProcess()
+                        add(ReaderRow.Message(row))
+                    } else {
+                        processBuffer.add(row)
+                    }
+                }
+                flushProcess()
             }
         }.asReversed()
     }
@@ -75,8 +100,20 @@ internal fun ThreadReader(
                     }
                 }
             }
-            items(rows, key = MessageRow::key, contentType = { it.item["type"]?.string ?: "item" }) { row ->
-                TimelineItem(thread.canonicalThreadId, row, readItem)
+            items(
+                rows,
+                key = ReaderRow::key,
+                contentType = { entry ->
+                    when (entry) {
+                        is ReaderRow.Message -> entry.row.item["type"]?.string ?: "item"
+                        is ReaderRow.ProcessGroup -> "processGroup"
+                    }
+                },
+            ) { entry ->
+                when (entry) {
+                    is ReaderRow.Message -> TimelineItem(thread.canonicalThreadId, entry.row, readItem)
+                    is ReaderRow.ProcessGroup -> ProcessGroupCard(thread.canonicalThreadId, entry.items, readItem)
+                }
             }
             if (thread.snapshot["hasOlderTurns"]?.boolean == true) {
                 item(key = "older") { TextButton(onClick = older) { Text("加载更早的轮次") } }
@@ -146,10 +183,9 @@ private fun TimelineItem(threadId: String, row: MessageRow, readItem: (String, S
             } else if (message && resolvedBody.isNotBlank()) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("OPL Link", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
                     TextButton(
                         onClick = { clipboard.setText(AnnotatedString(resolvedBody)) },
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
@@ -186,6 +222,90 @@ private fun TimelineItem(threadId: String, row: MessageRow, readItem: (String, S
                 if (capped) Text("此项内容超过单次传输上限，可在原设备查看全文。", style = MaterialTheme.typography.bodySmall)
             }
         }
+    }
+}
+
+@Composable
+private fun ProcessGroupCard(
+    threadId: String,
+    items: List<MessageRow>,
+    readItem: (String, String, (JsonValue) -> Unit) -> Unit,
+) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth(),
+        color = colors.surfaceVariant,
+        shape = MaterialTheme.shapes.medium,
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    "执行过程 · ${items.size} 步",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colors.onSurfaceVariant,
+                )
+                TextButton(
+                    onClick = { expanded = !expanded },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                ) {
+                    Text(if (expanded) "收起" else "展开", style = MaterialTheme.typography.labelSmall)
+                }
+            }
+            if (expanded) {
+                items.forEach { row ->
+                    ProcessStepRow(threadId = threadId, row = row, readItem = readItem)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProcessStepRow(
+    threadId: String,
+    row: MessageRow,
+    readItem: (String, String, (JsonValue) -> Unit) -> Unit,
+) {
+    val preview = row.item
+    val itemId = preview["id"]?.string.orEmpty()
+    val kind = preview["type"]?.string
+    var full by remember(preview) { mutableStateOf<JsonValue?>(null) }
+    var capped by remember(preview) { mutableStateOf(false) }
+    val value = full ?: preview
+    val title = when (kind) {
+        "reasoning" -> "思考过程"
+        "plan" -> "计划"
+        "commandExecution" -> "执行命令"
+        "fileChange" -> "文件变更"
+        "webSearch" -> "搜索"
+        "imageGeneration" -> "生成图片"
+        else -> value["tool"]?.string ?: "执行步骤"
+    }
+    val body = remember(value) { itemBody(value) }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (body.isNotBlank()) {
+            val monospace = kind == "fileChange" || kind == "commandExecution"
+            if (monospace) CodeBlock(body, null) else SelectionContainer { Text(body, style = MaterialTheme.typography.bodySmall) }
+        }
+        if (preview["truncated"]?.boolean == true && full == null && row.turnId.isNotBlank() && itemId.isNotBlank()) {
+            TextButton(onClick = {
+                readItem(row.turnId, itemId) { response ->
+                    val candidate = response["item"]
+                    if (response["threadId"]?.string == threadId && response["turnId"]?.string == row.turnId &&
+                        candidate?.get("id")?.string == itemId && candidate["type"]?.string == kind) {
+                        full = candidate
+                        capped = response["truncated"]?.boolean != false || candidate["truncated"]?.boolean == true
+                    }
+                }
+            }) { Text("查看完整内容") }
+        }
+        if (capped) Text("此项内容超过单次传输上限，可在原设备查看全文。", style = MaterialTheme.typography.bodySmall)
     }
 }
 

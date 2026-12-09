@@ -16,15 +16,20 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import cn.onepersonlab.opl.link.protocol.CanonicalThread
 import cn.onepersonlab.opl.link.protocol.LinkInvokeMethod
+import cn.onepersonlab.opl.link.protocol.ThreadArtifactRef
 import cn.onepersonlab.opl.link.transport.HostConnection
 import cn.onepersonlab.opl.link.transport.LinkWorkspaceEntry
 import cn.onepersonlab.opl.link.transport.LinkWorkspaceGitStatus
@@ -52,9 +57,18 @@ fun LinkFilesButton(connection: HostConnection, thread: CanonicalThread) {
     } == true
     val canGit = features?.supports(LinkInvokeMethod.readThreadWorkspaceGit, thread) == true
     val canDownload = connection.capabilities.legacyStudio || features?.let { "download" in it.capabilities } == true
-    if (!canRead && !canGit) return
+    val artifacts = remember(thread.snapshot) { thread.artifacts() }
+    if (!canRead && !canGit && artifacts.isEmpty()) return
     var open by remember { mutableStateOf(false) }
-    var tab by remember(thread.harnessId, thread.canonicalThreadId) { mutableStateOf(if (canRead) "files" else "git") }
+    var tab by remember(thread.harnessId, thread.canonicalThreadId) {
+        mutableStateOf(
+            when {
+                canRead -> "files"
+                canGit -> "git"
+                else -> "artifacts"
+            },
+        )
+    }
     var folder by remember(thread.harnessId, thread.canonicalThreadId) { mutableStateOf("") }
     var entries by remember { mutableStateOf<List<LinkWorkspaceEntry>>(emptyList()) }
     var selected by remember { mutableStateOf<LinkWorkspaceEntry?>(null) }
@@ -162,23 +176,33 @@ fun LinkFilesButton(connection: HostConnection, thread: CanonicalThread) {
         text = {
             Column(Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(thread.projectLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (canRead && canGit) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val tabCount = (if (canRead) 1 else 0) + (if (canGit) 1 else 0) + 1
+                if (tabCount > 1) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (canRead) {
+                            FilterChip(
+                                selected = tab == "files",
+                                onClick = {
+                                    tab = "files"
+                                    if (entries.isEmpty() && error == null) load(folder)
+                                },
+                                label = { Text("文件") },
+                            )
+                        }
+                        if (canGit) {
+                            FilterChip(
+                                selected = tab == "git",
+                                onClick = {
+                                    tab = "git"
+                                    loadGit()
+                                },
+                                label = { Text("Git 变更") },
+                            )
+                        }
                         FilterChip(
-                            selected = tab == "files",
-                            onClick = {
-                                tab = "files"
-                                if (entries.isEmpty() && error == null) load(folder)
-                            },
-                            label = { Text("文件") },
-                        )
-                        FilterChip(
-                            selected = tab == "git",
-                            onClick = {
-                                tab = "git"
-                                loadGit()
-                            },
-                            label = { Text("Git 变更") },
+                            selected = tab == "artifacts",
+                            onClick = { tab = "artifacts" },
+                            label = { Text("产出物（${artifacts.size}）") },
                         )
                     }
                 }
@@ -275,9 +299,18 @@ fun LinkFilesButton(connection: HostConnection, thread: CanonicalThread) {
                                         TextButton(onClick = { clipboard.setText(AnnotatedString(diffText)) }) { Text("复制 Diff") }
                                     }
                                     Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(8.dp)) {
+                                        val isDark = MaterialTheme.colorScheme.background.red < 0.2f
+                                        val coloredDiff = remember(diffText, isDark) {
+                                            formatUnifiedDiff(
+                                                diffText = diffText,
+                                                addColor = if (isDark) Color(0xFF4ADE80) else Color(0xFF15803D),
+                                                delColor = if (isDark) Color(0xFFF87171) else Color(0xFFB91C1C),
+                                                hunkColor = if (isDark) Color(0xFF38BDF8) else Color(0xFF0369A1),
+                                            )
+                                        }
                                         SelectionContainer {
                                             Text(
-                                                diffText,
+                                                coloredDiff,
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .heightIn(max = 220.dp)
@@ -294,6 +327,39 @@ fun LinkFilesButton(connection: HostConnection, thread: CanonicalThread) {
                             }
                         }
                     }
+                } else if (tab == "artifacts") {
+                    if (artifacts.isEmpty()) {
+                        Text("本次对话尚未记录文件改动或引用产物。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        artifacts.forEach { art: ThreadArtifactRef ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .let { base ->
+                                        if (canRead) base.clickable(enabled = !busy) {
+                                            tab = "files"
+                                            previewFile(LinkWorkspaceEntry(art.relativePath.substringAfterLast('/'), art.relativePath, false))
+                                        } else base
+                                    }
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = if (art.kind == "changed") MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                ) {
+                                    Text(
+                                        if (art.kind == "changed") "改动" else "引用",
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (art.kind == "changed") MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Text(art.relativePath, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                            }
+                        }
+                    }
                 }
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -301,4 +367,23 @@ fun LinkFilesButton(connection: HostConnection, thread: CanonicalThread) {
         },
         confirmButton = { TextButton(onClick = { open = false }, enabled = !busy) { Text("完成") } },
     )
+}
+
+private fun formatUnifiedDiff(
+    diffText: String,
+    addColor: Color,
+    delColor: Color,
+    hunkColor: Color,
+): AnnotatedString = buildAnnotatedString {
+    val lines = diffText.split('\n')
+    lines.forEachIndexed { idx, line ->
+        val style = when {
+            line.startsWith("+++") || line.startsWith("---") || line.startsWith("@@") -> SpanStyle(color = hunkColor, fontWeight = FontWeight.Medium)
+            line.startsWith("+") -> SpanStyle(color = addColor)
+            line.startsWith("-") -> SpanStyle(color = delColor)
+            else -> null
+        }
+        if (style != null) withStyle(style) { append(line) } else append(line)
+        if (idx < lines.lastIndex) append('\n')
+    }
 }

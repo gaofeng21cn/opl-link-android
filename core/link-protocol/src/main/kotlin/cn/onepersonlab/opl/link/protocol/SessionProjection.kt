@@ -14,6 +14,11 @@ data class SanitizedUserMessage(
     val hadCrossBackendHandoff: Boolean = false,
 )
 
+data class ThreadArtifactRef(
+    val relativePath: String,
+    val kind: String,
+)
+
 data class CanonicalThread(
     val canonicalThreadId: String,
     val title: String,
@@ -25,7 +30,87 @@ data class CanonicalThread(
 ) {
     val harnessId: String get() = snapshot["harnessId"]?.string ?: "codex"
     val readOnly: Boolean get() = snapshot["readOnly"]?.boolean == true || harnessId == "antigravity-desktop"
+    val previewText: String
+        get() = sequenceOf("preview", "summary")
+            .mapNotNull { snapshot[it]?.string }
+            .map(::sanitizeDisplayText)
+            .firstOrNull { it.isNotEmpty() }
+            .orEmpty()
     internal val ownerKey get() = harnessId to canonicalThreadId
+
+    fun artifacts(): List<ThreadArtifactRef> {
+        val seen = linkedMapOf<String, ThreadArtifactRef>()
+        fun add(path: String?, kind: String) {
+            val clean = path?.trim().orEmpty().removePrefix("./")
+            if (clean.isEmpty() || clean.startsWith("/") || '\\' in clean || '\u0000' in clean) return
+            if (".." in clean.split('/')) return
+            val existing = seen[clean]
+            if (existing == null || (existing.kind != "changed" && kind == "changed")) {
+                seen[clean] = ThreadArtifactRef(clean, kind)
+            }
+        }
+        (snapshot["artifactsSummary"] as? JsonValue.Array)?.values?.forEach { entry ->
+            add(entry["relativePath"]?.string ?: entry["path"]?.string, entry["kind"]?.string ?: "referenced")
+        }
+        (snapshot["turns"] as? JsonValue.Array)?.values?.forEach { turn ->
+            (turn["items"] as? JsonValue.Array)?.values?.forEach { item ->
+                if (item["type"]?.string == "fileChange") {
+                    (item["changes"] as? JsonValue.Array)?.values?.forEach { change ->
+                        add(change["path"]?.string, "changed")
+                    }
+                }
+                (item["artifacts"] as? JsonValue.Array)?.values?.forEach { art ->
+                    add(art["relativePath"]?.string ?: art["path"]?.string, art["kind"]?.string ?: "referenced")
+                }
+            }
+        }
+        return seen.values.toList()
+    }
+
+    fun applyStreamingDraft(
+        turnId: String? = null,
+        itemId: String? = null,
+        text: String? = null,
+        reasoning: String? = null,
+        clear: Boolean = false,
+    ): CanonicalThread {
+        val root = snapshot as? JsonValue.Object ?: return this
+        val turns = (root["turns"] as? JsonValue.Array)?.values.orEmpty().toMutableList()
+        if (turns.isEmpty() && clear) return this
+        val targetIndex = if (!turnId.isNullOrBlank()) {
+            turns.indexOfLast { it["id"]?.string == turnId }.let { if (it >= 0) it else turns.lastIndex }
+        } else {
+            turns.lastIndex
+        }
+        if (targetIndex < 0) return this
+        val turnObj = turns[targetIndex] as? JsonValue.Object ?: return this
+        val items = (turnObj["items"] as? JsonValue.Array)?.values.orEmpty().toMutableList()
+        val effectiveTurnId = turnId?.takeIf { it.isNotBlank() } ?: turnObj["id"]?.string.orEmpty()
+
+        fun upsertItem(kind: String, content: String?) {
+            val baseId = itemId?.takeIf { it.isNotBlank() } ?: "draft:$effectiveTurnId"
+            val targetId = if (kind == "reasoning") "$baseId:reasoning" else baseId
+            val idx = items.indexOfLast { it["type"]?.string == kind && (it["id"]?.string == targetId || it["id"]?.string?.startsWith("draft:") == true) }
+            if (clear) {
+                if (idx >= 0) items.removeAt(idx)
+                return
+            }
+            if (content == null) return
+            val existing = (if (idx >= 0) items[idx] as? JsonValue.Object else null)?.fields.orEmpty()
+            val updated = JsonValue.Object(existing + mapOf(
+                "id" to JsonValue.StringValue(targetId),
+                "type" to JsonValue.StringValue(kind),
+                "text" to JsonValue.StringValue(content),
+                "status" to JsonValue.StringValue("inProgress"),
+            ))
+            if (idx >= 0) items[idx] = updated else items.add(updated)
+        }
+
+        upsertItem("reasoning", reasoning)
+        upsertItem("agentMessage", text)
+        turns[targetIndex] = JsonValue.Object(turnObj.fields + ("items" to JsonValue.Array(items)))
+        return copy(snapshot = JsonValue.Object(root.fields + ("turns" to JsonValue.Array(turns))))
+    }
 
     companion object {
         private val scratch = listOf(

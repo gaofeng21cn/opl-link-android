@@ -19,11 +19,25 @@ import java.util.concurrent.ConcurrentHashMap
 
 data class Target(val host: String, val harness: String, val thread: String?)
 
+data class PendingApprovalEntry(
+    val hostKey: String,
+    val hostName: String,
+    val harnessId: String,
+    val threadId: String?,
+    val request: JsonValue,
+)
+
 /** The canonical Host owns every thread and mutation. This model only projects that state. */
 class CompanionModel(private val repo: LinkRepository) : ViewModel() {
     var pairedHosts by mutableStateOf<List<HostRef>>(emptyList())
         private set
     var pairedHostsLoaded by mutableStateOf(false)
+        private set
+    var accountProfile by mutableStateOf<GatewayProfile?>(null)
+        private set
+    var accountUsage by mutableStateOf<GatewayUsageSummary?>(null)
+        private set
+    var discoveredHosts by mutableStateOf<List<GatewayHost>>(emptyList())
         private set
     var selectedHost by mutableStateOf<HostRef?>(null)
         private set
@@ -47,6 +61,14 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
     var detail by mutableStateOf<CanonicalThread?>(null)
         private set
     var pending by mutableStateOf<List<JsonValue>>(emptyList())
+        private set
+    var hostPending by mutableStateOf<List<PendingApprovalEntry>>(emptyList())
+        private set
+    var globalPending by mutableStateOf<List<PendingApprovalEntry>>(emptyList())
+        private set
+    var unreadCompletedKeys by mutableStateOf<Set<String>>(emptySet())
+        private set
+    var pendingOidcRequest by mutableStateOf<GatewayOidcAuthRequest?>(null)
         private set
     var busy by mutableStateOf(false)
         private set
@@ -72,11 +94,15 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
     private val readers = ConcurrentHashMap<String, Job>()
     private val uncertain = ConcurrentHashMap<String, Uncertain>()
     private val draftsSaving = ConcurrentHashMap<String, Job>()
+    private val pendingDraftEvents = ConcurrentHashMap<String, OwnerEvent>()
+    private val draftCoalesceJobs = ConcurrentHashMap<String, Job>()
+    private val pendingByHost = ConcurrentHashMap<String, List<PendingApprovalEntry>>()
     private var generation = 0L
     private var eventRefresh: Job? = null
     private var lastEventRefreshAt = 0L
     private var evidenceTicker: Job? = null
     private var connectJob: Job? = null
+    private var jumpPendingTarget: Target? = null
     private var scrollKey = 0
     private var foregroundActive = true
     private var transientListFailures = 0
@@ -91,6 +117,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
 
     init {
         refreshPairedHosts()
+        refreshAccountState(discoverHosts = true, autoSync = true)
     }
 
     val canWrite: Boolean
@@ -180,8 +207,12 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         connections.remove(key)?.close()
         readers.remove(key)?.cancel()
         caches.remove(key)
+        pendingByHost.remove(key)
+        clearHostDraftJobs(key)
         clearMemorySnapshots(key)
         uncertain.remove(key)
+        unreadCompletedKeys = unreadCompletedKeys.filterNot { it.startsWith("$key\u0000") }.toSet()
+        rebuildGlobalPending()
         viewModelScope.launch {
             runCatching { withContext(Dispatchers.IO) { repo.forget(key) } }
             pairedHosts = withContext(Dispatchers.IO) { repo.hosts() }
@@ -189,8 +220,93 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         }
     }
 
+    fun isThreadUnread(hostKey: String, thread: CanonicalThread): Boolean =
+        threadUnreadKey(hostKey, thread.harnessId, thread.canonicalThreadId) in unreadCompletedKeys ||
+            threadUnreadKey(hostKey, "", thread.canonicalThreadId) in unreadCompletedKeys
+
+    fun beginOidcSignIn(): GatewayOidcAuthRequest {
+        val request = repo.account.beginOidc()
+        pendingOidcRequest = request
+        return request
+    }
+
+    fun clearPendingOidc() {
+        pendingOidcRequest = null
+    }
+
+    fun refreshAccountState(discoverHosts: Boolean = true, autoSync: Boolean = true) {
+        viewModelScope.launch {
+            val cachedProfile = withContext(Dispatchers.IO) { repo.account.profile() }
+            accountProfile = cachedProfile
+            if (cachedProfile == null) {
+                accountUsage = null
+                discoveredHosts = emptyList()
+                return@launch
+            }
+            val refreshedSummary = withContext(Dispatchers.IO) {
+                runCatching { repo.account.refreshAccountSummary() }.getOrNull()
+            }
+            if (refreshedSummary != null) {
+                accountProfile = refreshedSummary.first
+                accountUsage = refreshedSummary.second
+            }
+            if (discoverHosts) {
+                val hosts = withContext(Dispatchers.IO) {
+                    runCatching { repo.account.hosts() }.getOrNull()
+                }
+                if (hosts != null) {
+                    discoveredHosts = hosts
+                    if (autoSync) syncGatewayHosts(hosts, repo.account)
+                }
+            }
+        }
+    }
+
+    fun syncGatewayHosts(discovered: List<GatewayHost>, account: GatewayAccount = repo.account) {
+        viewModelScope.launch {
+            val updatedHosts = withContext(Dispatchers.IO) {
+                runCatching { account.syncDiscoveredHosts(discovered) }.getOrNull() ?: repo.hosts()
+            }
+            pairedHosts = updatedHosts
+            if (selectedHost == null) {
+                updatedHosts.firstOrNull()?.let(::selectHost)
+            }
+        }
+    }
+
+    fun openPendingApproval(entry: PendingApprovalEntry) {
+        val host = pairedHosts.firstOrNull { it.key == entry.hostKey } ?: return
+        val threadId = entry.threadId
+        if (selectedHost?.key != host.key) {
+            jumpPendingTarget = if (!threadId.isNullOrBlank()) Target(host.key, entry.harnessId, threadId) else null
+            selectHost(host)
+            return
+        }
+        if (threadId.isNullOrBlank()) return
+        val existing = threads.firstOrNull {
+            it.canonicalThreadId == threadId && (entry.harnessId.isBlank() || it.harnessId == entry.harnessId)
+        }
+        if (existing != null) {
+            openThread(existing)
+        } else {
+            jumpPendingTarget = Target(host.key, entry.harnessId, threadId)
+            listThreads()
+        }
+    }
+
     fun signOut() {
         resetSelection()
+        pendingByHost.clear()
+        hostPending = emptyList()
+        globalPending = emptyList()
+        unreadCompletedKeys = emptySet()
+        accountProfile = null
+        accountUsage = null
+        discoveredHosts = emptyList()
+        pendingOidcRequest = null
+        draftCoalesceJobs.values.forEach(Job::cancel)
+        draftCoalesceJobs.clear()
+        pendingDraftEvents.clear()
         readers.values.forEach(Job::cancel)
         connections.values.forEach(Closeable::close)
         readers.clear()
@@ -234,6 +350,8 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         threads = emptyList()
         detail = null
         pending = emptyList()
+        hostPending = pendingByHost[host.key].orEmpty()
+        rebuildGlobalPending()
         draft = ""
         unknown = isUncertain(host.key)
         canConfirm = false
@@ -306,6 +424,9 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
     fun openThread(thread: CanonicalThread) {
         val host = selectedHost ?: return
         composingNew = false
+        unreadCompletedKeys = unreadCompletedKeys -
+            threadUnreadKey(host.key, thread.harnessId, thread.canonicalThreadId) -
+            threadUnreadKey(host.key, "", thread.canonicalThreadId)
         if (target?.thread != null && target?.thread != thread.canonicalThreadId) {
             releaseIdleThread(target)
         }
@@ -327,6 +448,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         loadDraft()
         refreshThread()
         listPending()
+        rebuildGlobalPending()
     }
 
     fun back() {
@@ -343,6 +465,8 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
             threadLockedConflict = false
             scrollKey++
             loadDraft()
+            listPending()
+            rebuildGlobalPending()
         } else if (composingNew) {
             saveDraft()
             generation++
@@ -353,6 +477,8 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
             threadLockedConflict = false
             scrollKey++
             loadDraft()
+            listPending()
+            rebuildGlobalPending()
         } else if (selectedHarness != null || selectedFilterId != null) {
             saveDraft()
             generation++
@@ -363,6 +489,9 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
             draft = ""
             pending = emptyList()
             threadLockedConflict = false
+            listThreads()
+            listPending()
+            rebuildGlobalPending()
         } else if (selectedHost != null) {
             resetSelection()
         }
@@ -807,6 +936,16 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
                 }
                 loading = false
                 if (unknown && target?.thread == null) canConfirm = true
+                jumpPendingTarget?.takeIf { it.host == host.key }?.let { pendingJump ->
+                    val matched = threads.firstOrNull {
+                        it.canonicalThreadId == pendingJump.thread &&
+                            (pendingJump.harness.isBlank() || it.harnessId == pendingJump.harness)
+                    }
+                    if (matched != null) {
+                        jumpPendingTarget = null
+                        openThread(matched)
+                    }
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -858,21 +997,54 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
 
     private fun listPending() {
         val active = connection ?: return
-        val harness = selectedHarness ?: return
+        val host = selectedHost ?: return
+        val harness = selectedHarness
         val run = generation
         viewModelScope.launch {
             try {
-                val response = withContext(Dispatchers.IO) {
-                    active.invoke(LinkInvokeMethod.listPendingServerRequests, obj(
-                        "harnessId" to harness.id.takeUnless { active.capabilities.legacyStudio }?.let(::str),
-                    ))
+                val collected = withContext(Dispatchers.IO) {
+                    if (!active.capabilities.legacyStudio) {
+                        arrayValues(
+                            active.invoke(
+                                LinkInvokeMethod.listPendingServerRequests,
+                                obj(),
+                            ),
+                        )
+                    } else {
+                        active.capabilities.harnesses.flatMap { h ->
+                            runCatching {
+                                arrayValues(
+                                    active.invoke(
+                                        LinkInvokeMethod.listPendingServerRequests,
+                                        obj("harnessId" to str(h.id)),
+                                    ),
+                                )
+                            }.getOrDefault(emptyList())
+                        }
+                    }
                 }
                 if (run != generation || active !== connection) return@launch
                 transientPendingFailures = 0
-                pending = arrayValues(response).filter {
-                    (it["harnessId"]?.string ?: if (active.capabilities.legacyStudio) "codex" else "") == harness.id &&
-                        (target?.thread == null || it["params"]?.get("threadId")?.string == target?.thread)
+                val hostEntries = collected.map { item ->
+                    val reqHarness = item["harnessId"]?.string ?: if (active.capabilities.legacyStudio) "codex" else ""
+                    val reqThreadId = item["params"]?.get("threadId")?.string
+                    PendingApprovalEntry(
+                        hostKey = host.key,
+                        hostName = host.name,
+                        harnessId = reqHarness,
+                        threadId = reqThreadId,
+                        request = item,
+                    )
                 }
+                pendingByHost[host.key] = hostEntries
+                hostPending = hostEntries
+                pending = collected.filter { item ->
+                    val itemHarness = item["harnessId"]?.string ?: if (active.capabilities.legacyStudio) "codex" else ""
+                    val harnessMatches = harness == null || itemHarness == harness.id
+                    val threadMatches = target?.thread == null || item["params"]?.get("threadId")?.string == target?.thread
+                    harnessMatches && threadMatches
+                }
+                rebuildGlobalPending()
             } catch (_: Exception) {
                 if (run == generation) {
                     transientPendingFailures++
@@ -908,7 +1080,32 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         }
     }
 
+    private fun threadUnreadKey(host: String, harness: String, thread: String) = "$host\u0000$harness\u0000$thread"
     private fun snapshotMemoryKey(host: String, harness: String, thread: String) = "$host\u0000$harness\u0000$thread"
+
+    private fun clearHostDraftJobs(host: String) {
+        val prefix = "$host\u0000"
+        pendingDraftEvents.keys.removeIf { it.startsWith(prefix) }
+        draftCoalesceJobs.entries.removeIf { (k, job) ->
+            if (k.startsWith(prefix)) {
+                job.cancel()
+                true
+            } else {
+                false
+            }
+        }
+    }
+
+    private fun rebuildGlobalPending() {
+        val activeTarget = target
+        globalPending = pendingByHost.values.flatten().filterNot { entry ->
+            activeTarget != null &&
+                entry.hostKey == activeTarget.host &&
+                entry.harnessId == activeTarget.harness &&
+                activeTarget.thread != null &&
+                entry.threadId == activeTarget.thread
+        }
+    }
 
     private fun startReader(host: HostRef, active: HostConnection) {
         readers.remove(host.key)?.cancel()
@@ -916,9 +1113,52 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
             while (connections[host.key] === active) {
                 try {
                     active.consumeEvents { event ->
+                        if (event.method == "agent/draft") {
+                            val draftThreadId = event.threadId.orEmpty()
+                            val draftHarness = event.params["harnessId"]?.string.orEmpty()
+                            val coalesceKey = "${host.key}\u0000$draftHarness\u0000$draftThreadId"
+                            pendingDraftEvents[coalesceKey] = event
+                            if (draftCoalesceJobs[coalesceKey]?.isActive != true) {
+                                draftCoalesceJobs[coalesceKey] = viewModelScope.launch(Dispatchers.IO) {
+                                    delay(100)
+                                    val latest = pendingDraftEvents.remove(coalesceKey) ?: return@launch
+                                    draftCoalesceJobs.remove(coalesceKey)
+                                    viewModelScope.launch {
+                                        if (connections[host.key] !== active) return@launch
+                                        val current = target ?: return@launch
+                                        val currentDetail = detail ?: return@launch
+                                        val targetThreadId = latest.threadId
+                                        val targetHarness = latest.params["harnessId"]?.string
+                                        if (current.host == host.key &&
+                                            (targetHarness == null || targetHarness == current.harness) &&
+                                            (targetThreadId == null || targetThreadId == current.thread)
+                                        ) {
+                                            detail = currentDetail.applyStreamingDraft(
+                                                turnId = latest.params["turnId"]?.string,
+                                                itemId = latest.params["itemId"]?.string,
+                                                text = latest.params["text"]?.string,
+                                                reasoning = latest.params["reasoning"]?.string,
+                                                clear = latest.params["clear"]?.boolean == true,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            return@consumeEvents
+                        }
                         viewModelScope.launch {
                             if (connections[host.key] !== active) return@launch
                             val current = target
+                            val eventThreadId = event.threadId
+                            if (event.method in setOf("turn/completed", "turn/finished") &&
+                                !eventThreadId.isNullOrBlank() &&
+                                (current?.host != host.key || current.thread != eventThreadId)
+                            ) {
+                                val resolvedHarness = event.params["harnessId"]?.string
+                                    ?: threads.firstOrNull { it.canonicalThreadId == eventThreadId }?.harnessId
+                                    ?: ""
+                                unreadCompletedKeys = unreadCompletedKeys + threadUnreadKey(host.key, resolvedHarness, eventThreadId)
+                            }
                             if (current?.host == host.key &&
                                 (event.params["harnessId"]?.string == null || event.params["harnessId"]?.string == current.harness) &&
                                 (event.threadId == null || event.threadId == current.thread) ||
@@ -1166,6 +1406,8 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         threads = emptyList()
         detail = null
         pending = emptyList()
+        hostPending = emptyList()
+        rebuildGlobalPending()
         draft = ""
         unknown = false
         canConfirm = false
@@ -1186,6 +1428,9 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         runCatching { networkObserver.close() }
         connectJob?.cancel()
         evidenceTicker?.cancel()
+        draftCoalesceJobs.values.forEach(Job::cancel)
+        draftCoalesceJobs.clear()
+        pendingDraftEvents.clear()
         readers.values.forEach(Job::cancel)
         connections.values.forEach(Closeable::close)
         connections.clear()
