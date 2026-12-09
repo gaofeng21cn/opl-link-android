@@ -28,6 +28,8 @@ data class AppReleaseInfo(
     val expectedSha256: String?,
     val notes: String,
     val prerelease: Boolean,
+    val fallbackDownloadUrl: String? = null,
+    val sourceLabel: String = AppUpdater.sourceLabelForUrl(downloadUrl),
 )
 
 sealed interface AppUpdateCheckResult {
@@ -139,64 +141,95 @@ class AppUpdater internal constructor(
         var latestTagSeen: String? = null
         var succeededAny = false
         var lastError: Throwable? = null
-        for (repo in REPOS) {
-            val apiUrl = "https://api.github.com/repos/$repo/releases?per_page=15"
-            val apiResult = runCatching {
-                val body = fetchAllowlistedBytes(
-                    url = apiUrl,
-                    accept = "application/vnd.github+json",
-                    apiHeaders = true,
-                    limitBytes = MAX_API_BYTES,
-                    errorPrefix = "检查更新失败",
-                )
-                val decoded = RemoteWire.decode(body, MAX_API_BYTES)
-                (decoded as? JsonValue.Array)?.values ?: throw IOException("更新目录格式无效。")
-            }
-            if (apiResult.isSuccess) {
+
+        val mirrorResult = runCatching {
+            checkRepoViaFeeds(
+                repo = PRIMARY_REPO,
+                atomUrl = "$MIRROR_BASE_URL/feeds/opl-link-android/releases.atom",
+                expandedAssetsBaseUrl = "$MIRROR_BASE_URL/feeds/opl-link-android/expanded_assets",
+                downloadBaseUrl = "$MIRROR_BASE_URL/link-android-releases",
+                fallbackDownloadBaseUrl = "https://github.com/$PRIMARY_REPO/releases/download",
+                sourceLabel = SOURCE_MIRROR,
+                includePrereleases = includePrereleases,
+                expectedAsset = expectedAsset,
+            )
+        }
+        if (mirrorResult.isSuccess) {
+            val (seenTag, candidatePair) = mirrorResult.getOrThrow()
+            if (seenTag != null) latestTagSeen = seenTag
+            if (candidatePair != null) {
                 succeededAny = true
-                for (entry in apiResult.getOrThrow()) {
-                    if (entry["draft"]?.boolean == true) continue
-                    val prerelease = entry["prerelease"]?.boolean == true
-                    if (!includePrereleases && prerelease) continue
-                    val tag = entry["tag_name"]?.string?.trim().orEmpty()
-                    val semVer = SemVer.parse(tag) ?: continue
-                    if (latestTagSeen == null) latestTagSeen = tag
-                    val assetList = (entry["assets"] as? JsonValue.Array)?.values.orEmpty()
-                    val targetAsset = assetList.firstOrNull { it["name"]?.string == expectedAsset } ?: continue
-                    val downloadUrl = targetAsset["browser_download_url"]?.string.orEmpty()
-                    if (runCatching { requireAllowlistedHttpsUrl(downloadUrl) }.isFailure) continue
-                    val size = (targetAsset["size"] as? JsonValue.Number)?.value?.toLong() ?: 0L
-                    if (size <= 0L || size > MAX_APK_BYTES) continue
-                    val digest = parseSha256Digest(targetAsset["digest"]?.string)
-                        ?: findChecksumFromAssetList(http, assetList, expectedAsset)
-                    val info = AppReleaseInfo(
-                        tag = tag,
-                        version = formatVersion(semVer),
-                        assetName = expectedAsset,
-                        downloadUrl = downloadUrl,
-                        sizeBytes = size,
-                        expectedSha256 = digest,
-                        notes = entry["body"]?.string.orEmpty().trim(),
-                        prerelease = prerelease,
+                best = candidatePair
+            }
+        } else {
+            lastError = mirrorResult.exceptionOrNull()
+        }
+
+        if (best == null) {
+            for (repo in REPOS) {
+                val apiUrl = "https://api.github.com/repos/$repo/releases?per_page=15"
+                val apiResult = runCatching {
+                    val body = fetchAllowlistedBytes(
+                        url = apiUrl,
+                        accept = "application/vnd.github+json",
+                        apiHeaders = true,
+                        limitBytes = MAX_API_BYTES,
+                        errorPrefix = "检查更新失败",
                     )
-                    if (best == null || semVer > best.first) {
-                        best = semVer to info
-                    }
+                    val decoded = RemoteWire.decode(body, MAX_API_BYTES)
+                    (decoded as? JsonValue.Array)?.values ?: throw IOException("更新目录格式无效。")
                 }
-            } else {
-                lastError = apiResult.exceptionOrNull()
-                val atomResult = runCatching {
-                    checkRepoViaAtom(repo, includePrereleases, expectedAsset)
-                }
-                if (atomResult.isSuccess) {
+                if (apiResult.isSuccess) {
                     succeededAny = true
-                    val (seenTag, candidatePair) = atomResult.getOrThrow()
-                    if (latestTagSeen == null && seenTag != null) latestTagSeen = seenTag
-                    if (candidatePair != null && (best == null || candidatePair.first > best.first)) {
-                        best = candidatePair
+                    for (entry in apiResult.getOrThrow()) {
+                        if (entry["draft"]?.boolean == true) continue
+                        val prerelease = entry["prerelease"]?.boolean == true
+                        if (!includePrereleases && prerelease) continue
+                        val tag = entry["tag_name"]?.string?.trim().orEmpty()
+                        val semVer = SemVer.parse(tag) ?: continue
+                        if (latestTagSeen == null) latestTagSeen = tag
+                        val assetList = (entry["assets"] as? JsonValue.Array)?.values.orEmpty()
+                        val targetAsset = assetList.firstOrNull { it["name"]?.string == expectedAsset } ?: continue
+                        val downloadUrl = targetAsset["browser_download_url"]?.string.orEmpty()
+                        if (runCatching { requireAllowlistedHttpsUrl(downloadUrl) }.isFailure) continue
+                        val size = (targetAsset["size"] as? JsonValue.Number)?.value?.toLong() ?: 0L
+                        if (size <= 0L || size > MAX_APK_BYTES) continue
+                        val digest = parseSha256Digest(targetAsset["digest"]?.string)
+                            ?: findChecksumFromAssetList(http, assetList, expectedAsset)
+                        val mirrorFallback = if (repo == PRIMARY_REPO && tag.isNotBlank()) {
+                            "$MIRROR_BASE_URL/link-android-releases/$tag/$expectedAsset".takeIf { it != downloadUrl }
+                        } else null
+                        val info = AppReleaseInfo(
+                            tag = tag,
+                            version = formatVersion(semVer),
+                            assetName = expectedAsset,
+                            downloadUrl = downloadUrl,
+                            sizeBytes = size,
+                            expectedSha256 = digest,
+                            notes = entry["body"]?.string.orEmpty().trim(),
+                            prerelease = prerelease,
+                            fallbackDownloadUrl = mirrorFallback,
+                            sourceLabel = SOURCE_GITHUB,
+                        )
+                        if (best == null || semVer > best.first) {
+                            best = semVer to info
+                        }
                     }
-                } else if (lastError == null) {
-                    lastError = atomResult.exceptionOrNull()
+                } else {
+                    lastError = apiResult.exceptionOrNull()
+                    val atomResult = runCatching {
+                        checkRepoViaAtom(repo, includePrereleases, expectedAsset)
+                    }
+                    if (atomResult.isSuccess) {
+                        succeededAny = true
+                        val (seenTag, candidatePair) = atomResult.getOrThrow()
+                        if (latestTagSeen == null && seenTag != null) latestTagSeen = seenTag
+                        if (candidatePair != null && (best == null || candidatePair.first > best.first)) {
+                            best = candidatePair
+                        }
+                    } else if (lastError == null) {
+                        lastError = atomResult.exceptionOrNull()
+                    }
                 }
             }
         }
@@ -214,8 +247,27 @@ class AppUpdater internal constructor(
         repo: String,
         includePrereleases: Boolean,
         expectedAsset: String,
+    ): Pair<String?, Pair<SemVer, AppReleaseInfo>?> = checkRepoViaFeeds(
+        repo = repo,
+        atomUrl = "https://github.com/$repo/releases.atom",
+        expandedAssetsBaseUrl = "https://github.com/$repo/releases/expanded_assets",
+        downloadBaseUrl = "https://github.com/$repo/releases/download",
+        fallbackDownloadBaseUrl = if (repo == PRIMARY_REPO) "$MIRROR_BASE_URL/link-android-releases" else null,
+        sourceLabel = SOURCE_GITHUB,
+        includePrereleases = includePrereleases,
+        expectedAsset = expectedAsset,
+    )
+
+    private fun checkRepoViaFeeds(
+        repo: String,
+        atomUrl: String,
+        expandedAssetsBaseUrl: String,
+        downloadBaseUrl: String,
+        fallbackDownloadBaseUrl: String?,
+        sourceLabel: String,
+        includePrereleases: Boolean,
+        expectedAsset: String,
     ): Pair<String?, Pair<SemVer, AppReleaseInfo>?> {
-        val atomUrl = "https://github.com/$repo/releases.atom"
         val atomXml = fetchAllowlistedBytes(
             url = atomUrl,
             accept = "application/atom+xml, application/xml, text/xml",
@@ -231,7 +283,7 @@ class AppUpdater internal constructor(
         }.sortedByDescending { it.first }
         val latestSeen = parsed.firstOrNull()?.second
         for ((semVer, tag) in parsed.take(6)) {
-            val expandedUrl = "https://github.com/$repo/releases/expanded_assets/$tag"
+            val expandedUrl = "$expandedAssetsBaseUrl/$tag"
             val html = runCatching {
                 fetchAllowlistedBytes(
                     url = expandedUrl,
@@ -243,10 +295,12 @@ class AppUpdater internal constructor(
             }.getOrNull() ?: continue
             val names = parseExpandedAssetNames(html, repo, tag)
             if (expectedAsset !in names) continue
-            val downloadUrl = "https://github.com/$repo/releases/download/$tag/$expectedAsset"
+            val downloadUrl = "$downloadBaseUrl/$tag/$expectedAsset"
             if (runCatching { requireAllowlistedHttpsUrl(downloadUrl) }.isFailure) continue
+            val fallbackUrl = fallbackDownloadBaseUrl?.let { "$it/$tag/$expectedAsset" }
+                ?.takeIf { it != downloadUrl && runCatching { requireAllowlistedHttpsUrl(it) }.isSuccess }
             val sha = if ("SHA256SUMS.txt" in names) {
-                val sumsUrl = "https://github.com/$repo/releases/download/$tag/SHA256SUMS.txt"
+                val sumsUrl = "$downloadBaseUrl/$tag/SHA256SUMS.txt"
                 runCatching {
                     val text = fetchAllowlistedBytes(
                         url = sumsUrl,
@@ -267,6 +321,8 @@ class AppUpdater internal constructor(
                 expectedSha256 = sha,
                 notes = "",
                 prerelease = semVer.preTag != null,
+                fallbackDownloadUrl = fallbackUrl,
+                sourceLabel = sourceLabel,
             )
             return latestSeen to (semVer to info)
         }
@@ -304,41 +360,32 @@ class AppUpdater internal constructor(
         val safeTag = release.tag.replace(Regex("[^A-Za-z0-9._-]"), "_")
         val target = File(dir, "$safeTag-${release.assetName}")
         val part = File(dir, "$safeTag-${release.assetName}.part")
-        part.delete()
-        val request = Request.Builder()
-            .url(release.downloadUrl)
-            .header("User-Agent", "opl-link-android/$currentVersionName")
-            .build()
-        val digest = MessageDigest.getInstance("SHA-256")
-        try {
-            http.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) throw IOException("下载更新失败（HTTP ${response.code}）。")
-                val body = response.body ?: throw IOException("更新安装包内容为空。")
-                val contentLength = body.contentLength().takeIf { it > 0L } ?: release.sizeBytes
-                require(contentLength in 1L..MAX_APK_BYTES) { "更新包体积异常。" }
-                body.byteStream().use { input ->
-                    FileOutputStream(part).use { output ->
-                        val buffer = ByteArray(128 * 1024)
-                        var total = 0L
-                        while (true) {
-                            val read = input.read(buffer)
-                            if (read < 0) break
-                            total += read
-                            require(total <= MAX_APK_BYTES) { "更新包超过允许大小。" }
-                            digest.update(buffer, 0, read)
-                            output.write(buffer, 0, read)
-                            onProgress(total, contentLength)
-                        }
-                        output.fd.sync()
-                        require(release.sizeBytes <= 0L || total == release.sizeBytes) {
-                            "下载大小不匹配（已下载 $total，预期 ${release.sizeBytes}）。"
-                        }
-                    }
-                }
+        dir.listFiles().orEmpty().forEach { file ->
+            if (file.isFile && file.name != part.name && file.name != target.name) {
+                file.delete()
             }
-            val actualSha = digest.digest().joinToString("") { "%02x".format(Locale.ROOT, it) }
-            release.expectedSha256?.let { expected ->
-                require(actualSha.equals(expected, ignoreCase = true)) { "更新包 SHA-256 校验失败。" }
+        }
+        val expectedSha = release.expectedSha256
+        if (expectedSha == null) {
+            part.delete()
+        }
+        val urls = listOfNotNull(release.downloadUrl, release.fallbackDownloadUrl).distinct()
+        var actualSha: String? = null
+        var lastError: Throwable? = null
+        for (url in urls) {
+            val attempt = runCatching {
+                downloadApkWithResume(url, part, release, expectedSha != null, onProgress)
+            }
+            if (attempt.isSuccess) {
+                actualSha = attempt.getOrThrow()
+                break
+            }
+            lastError = attempt.exceptionOrNull()
+        }
+        val resolvedSha = actualSha ?: throw (lastError ?: IOException("下载更新失败。"))
+        try {
+            expectedSha?.let { expected ->
+                require(resolvedSha.equals(expected, ignoreCase = true)) { "更新包 SHA-256 校验失败。" }
             }
             verifyDownloadedApkArchive(part)
             if (target.exists()) target.delete()
@@ -347,6 +394,92 @@ class AppUpdater internal constructor(
         } catch (error: Throwable) {
             part.delete()
             throw error
+        }
+    }
+
+    private fun downloadApkWithResume(
+        url: String,
+        part: File,
+        release: AppReleaseInfo,
+        allowResume: Boolean,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit,
+    ): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        repeat(2) { attempt ->
+            digest.reset()
+            val offset = if (allowResume && part.isFile && part.length() in 1L until MAX_APK_BYTES) {
+                if (release.sizeBytes > 0L && part.length() >= release.sizeBytes) 0L else part.length()
+            } else 0L
+            val builder = Request.Builder()
+                .url(url)
+                .header("Accept", "application/octet-stream")
+                .header("Accept-Encoding", "identity")
+                .header("User-Agent", "opl-link-android/$currentVersionName")
+            if (offset > 0L) {
+                builder.header("Range", "bytes=$offset-")
+            }
+            var retryWithoutRange = false
+            var resultSha: String? = null
+            http.newCall(builder.build()).execute().use { response ->
+                val code = response.code
+                if (code == 416 && attempt == 0) {
+                    part.delete()
+                    retryWithoutRange = true
+                    return@use
+                }
+                if (code != 200 && code != 206) throw IOException("下载更新失败（HTTP $code）。")
+                val body = response.body ?: throw IOException("更新安装包内容为空。")
+                val isResumed = offset > 0L && code == 206
+                val contentLength: Long
+                if (isResumed) {
+                    contentLength = parseContentRangeTotal(response.header("Content-Range"), offset)
+                        ?: throw IOException("断点续传响应范围异常。")
+                    hashFileIntoDigest(part, digest)
+                } else {
+                    contentLength = body.contentLength().takeIf { it > 0L } ?: release.sizeBytes
+                    require(contentLength in 1L..MAX_APK_BYTES) { "更新包体积异常。" }
+                }
+
+                body.byteStream().use { input ->
+                    FileOutputStream(part, isResumed).use { output ->
+                        val buffer = ByteArray(128 * 1024)
+                        var total = if (isResumed) offset else 0L
+                        var lastEmitNs = System.nanoTime()
+                        onProgress(total, contentLength)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            total += read
+                            require(total <= MAX_APK_BYTES) { "更新包超过允许大小。" }
+                            digest.update(buffer, 0, read)
+                            output.write(buffer, 0, read)
+                            val nowNs = System.nanoTime()
+                            if (nowNs - lastEmitNs >= 100_000_000L || total == contentLength) {
+                                onProgress(total, contentLength)
+                                lastEmitNs = nowNs
+                            }
+                        }
+                        output.fd.sync()
+                        require(release.sizeBytes <= 0L || total == release.sizeBytes) {
+                            "下载大小不匹配（已下载 $total，预期 ${release.sizeBytes}）。"
+                        }
+                    }
+                }
+                resultSha = digest.digest().joinToString("") { "%02x".format(Locale.ROOT, it) }
+            }
+            if (!retryWithoutRange) return requireNotNull(resultSha)
+        }
+        throw IOException("应用更新断点续传失败（HTTP 416）。")
+    }
+
+    private fun hashFileIntoDigest(file: File, digest: MessageDigest) {
+        val buffer = ByteArray(128 * 1024)
+        file.inputStream().use { input ->
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+            }
         }
     }
 
@@ -423,8 +556,12 @@ class AppUpdater internal constructor(
     private fun updatesDir(): File = File(appContext.cacheDir, "updates")
 
     companion object {
+        internal const val PRIMARY_REPO = "gaofeng21cn/opl-link-android"
+        internal const val MIRROR_BASE_URL = "https://dl.medopl.com"
+        private const val SOURCE_MIRROR = "dl.medopl.com (香港边缘加速)"
+        private const val SOURCE_GITHUB = "GitHub Releases"
         internal val REPOS = listOf(
-            "gaofeng21cn/opl-link-android",
+            PRIMARY_REPO,
             "gaofeng21cn/opl-link-ios",
         )
         internal val RELEASES_API_URLS = REPOS.map {
@@ -466,6 +603,24 @@ class AppUpdater internal constructor(
                 runCatching { URLDecoder.decode(match.groupValues[1], "UTF-8").trim() }.getOrNull()
                     ?.takeIf { it.isNotEmpty() }
             }.toSet()
+        }
+
+        internal fun sourceLabelForUrl(rawUrl: String): String =
+            if (runCatching { java.net.URI(rawUrl).host?.equals("dl.medopl.com", ignoreCase = true) }.getOrNull() == true) {
+                SOURCE_MIRROR
+            } else {
+                SOURCE_GITHUB
+            }
+
+        internal fun parseContentRangeTotal(header: String?, expectedStart: Long): Long? {
+            val trimmed = header?.trim() ?: return null
+            val match = Regex("^bytes\\s+(\\d+)-(\\d+)/(\\d+)$", RegexOption.IGNORE_CASE).matchEntire(trimmed)
+                ?: return null
+            val start = match.groupValues[1].toLongOrNull() ?: return null
+            val end = match.groupValues[2].toLongOrNull() ?: return null
+            val total = match.groupValues[3].toLongOrNull() ?: return null
+            if (start != expectedStart || end < start || total !in 1L..MAX_APK_BYTES) return null
+            return total
         }
 
         internal fun requireAllowlistedHttpsUrl(rawUrl: String) {

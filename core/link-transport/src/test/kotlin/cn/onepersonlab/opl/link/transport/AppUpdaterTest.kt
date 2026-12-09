@@ -15,12 +15,15 @@ class AppUpdaterTest {
         val v030Beta2 = SemVer.parse("v0.3.0-beta.2")!!
         val v030AndroidBeta2 = SemVer.parse("android-v0.3.0-beta.2")!!
         val v030Stable = SemVer.parse("0.3.0")!!
+        val v040Beta3 = SemVer.parse("v0.4.0-beta.3")!!
+        val v040Beta4 = SemVer.parse("v0.4.0-beta.4")!!
 
         assertTrue(v030Beta1 > v022Beta1)
         assertTrue(v030Beta2 > v030Beta1)
         assertEquals(v030Beta2, v030AndroidBeta2)
         assertTrue(v030AndroidBeta2 > v030Beta1)
         assertTrue(v030Stable > v030Beta2)
+        assertTrue(v040Beta4 > v040Beta3)
         assertFalse(v030Beta1 > v030Beta1)
         assertNull(SemVer.parse("not-a-version"))
     }
@@ -81,5 +84,23 @@ class AppUpdaterTest {
             setOf("app-base-release.apk", "SHA256SUMS.txt"),
             AppUpdater.parseExpandedAssetNames(expanded, "gaofeng21cn/opl-link-android", "v0.3.0-beta.3"),
         )
+    }
+
+    @Test
+    fun identifiesMirrorChannelAndValidatesHttpRangeHeaders() {
+        AppUpdater.requireAllowlistedHttpsUrl("https://dl.medopl.com/link-android-releases/v0.4.0-beta.4/app-base-release.apk")
+        AppUpdater.requireAllowlistedHttpsUrl("https://dl.medopl.com/feeds/opl-link-android/releases.atom")
+        assertTrue(
+            AppUpdater.sourceLabelForUrl("https://dl.medopl.com/link-android-releases/v0.4.0-beta.4/app-base-release.apk")
+                .contains("dl.medopl.com"),
+        )
+        assertEquals(
+            "GitHub Releases",
+            AppUpdater.sourceLabelForUrl("https://github.com/gaofeng21cn/opl-link-android/releases/download/v0.4.0-beta.4/app-base-release.apk"),
+        )
+        assertEquals(2048L, AppUpdater.parseContentRangeTotal("bytes 1024-2047/2048", 1024L))
+        assertNull(AppUpdater.parseContentRangeTotal("bytes 512-2047/2048", 1024L))
+        assertNull(AppUpdater.parseContentRangeTotal("bytes 1024-2047/*", 1024L))
+        assertNull(AppUpdater.parseContentRangeTotal(null, 1024L))
     }
 }
