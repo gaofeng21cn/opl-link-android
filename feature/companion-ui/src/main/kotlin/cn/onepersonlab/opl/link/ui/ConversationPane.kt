@@ -149,6 +149,7 @@ internal fun ConversationPane(
                 enabled = model.canWrite && !model.busy && !model.unknown,
                 submit = { reply -> model.answer(reply); approval = null },
                 dismiss = { approval = null },
+                onReloadItem = model::item,
             )
         }
     }

@@ -65,7 +65,7 @@ internal object LinkRtcRoutes {
                 throw error
             }
         }
-        throw IOException("与电脑的连接未建立")
+        throw IOException("与设备的连接未建立")
     }
 
     fun iceServers(client: OkHttpClient, host: PairedHost, endpoint: LinkRtcEndpoint, connectionId: String): List<RtcIceServer> {
@@ -78,7 +78,7 @@ internal object LinkRtcRoutes {
         return try {
             call.execute().use { response ->
                 if (response.code == 401) throw HostError(401)
-                if (response.code == 403) throw IllegalStateException("电脑授权已失效，请重新连接")
+                if (response.code == 403) throw IllegalStateException("设备授权已失效，请重新连接")
                 if (response.code in 300..399) throw IllegalStateException("连接服务重定向已拒绝")
                 if (response.code != 200) return emptyList()
                 val source = requireNotNull(response.body).source()

@@ -121,4 +121,30 @@ class GatewayApiTest {
         }
         assertEquals(307, assertThrows(GatewayHttpError::class.java) { redirected.grant("42", access) }.status)
     }
+
+    @Test fun oidcPkceAndAccountSummaryAllowExactCloudEndpoints() {
+        val req = GatewayApi.beginOidcAuthorization()
+        assertTrue(req.authorizeUrl.contains("code_challenge_method=S256"))
+        assertTrue(req.authorizeUrl.contains("client_id=opl-link-android"))
+        GatewayApi.checkEndpoint("POST", "https://cloud.medopl.com/oauth2/token")
+        GatewayApi.checkEndpoint("GET", "https://cloud.medopl.com/oauth2/userinfo")
+        GatewayApi.checkEndpoint("GET", "https://cloud.medopl.com/api/v2/client/account-summary")
+        assertThrows(IllegalArgumentException::class.java) {
+            GatewayApi.checkEndpoint("GET", "https://cloud.medopl.com/oauth2/token")
+        }
+        val client = api { request ->
+            when (request.url.toString()) {
+                "https://cloud.medopl.com/api/v2/client/account-summary" ->
+                    200 to """{"account":{"actorId":"99","email":"oidc@example.test","name":"Owner"},"origins":{"cloud":"https://cloud.medopl.com","gateway":"https://gateway.medopl.com","link":"https://link.medopl.com","status":"https://status.medopl.com"},"entitlements":{"linkRemote":{"available":true,"enabled":true},"linkRelay":{"available":true,"enabled":true,"turnEnabled":true}}}"""
+                "https://cloud.medopl.com/oauth2/userinfo" ->
+                    200 to """{"sub":"99","email":"oidc@example.test","name":"Owner"}"""
+                else -> error("Unexpected url ${request.url}")
+            }
+        }
+        val (profile, usage) = client.accountSummary("oidc-access-token", isOidc = true)
+        assertEquals("oidc@example.test", profile.email)
+        assertEquals("Owner", profile.displayName)
+        assertEquals("https://link.medopl.com", usage.origins.link)
+        assertEquals(true, usage.relayDataEnabled)
+    }
 }

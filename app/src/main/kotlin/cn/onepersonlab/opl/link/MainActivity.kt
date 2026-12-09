@@ -1,5 +1,6 @@
 package cn.onepersonlab.opl.link
 
+import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
@@ -9,6 +10,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -23,6 +25,8 @@ class MainActivity : ComponentActivity() {
     private val model by viewModels<CompanionModel> { LinkModelFactory(repository) }
     private val appUpdater get() = app.appUpdater
     private var pairingLink by mutableStateOf<String?>(null)
+    private var oidcCallbackUri by mutableStateOf<String?>(null)
+    private var appearanceMode by mutableStateOf("system")
     private var externalShare by mutableStateOf<Intent?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -31,19 +35,36 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
         )
+        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        appearanceMode = prefs.getString(PREF_APPEARANCE, "system")?.takeIf { it in setOf("system", "light", "dark") } ?: "system"
         pairingLink = savedInstanceState?.getString(STATE_PAIR_LINK) ?: intent?.dataString.takeIf(::isPairLink)
+        oidcCallbackUri = savedInstanceState?.getString(STATE_OIDC_CALLBACK) ?: intent?.dataString.takeIf(::isOidcCallback)
         externalShare = savedInstanceState?.let { restoreSharedIntent(it) } ?: intent.takeIf(::isShareIntent)?.let(::copyShareIntent)
         intent?.data = null
         setContent {
-            OplLinkTheme {
+            val systemDark = isSystemInDarkTheme()
+            val darkTheme = when (appearanceMode) {
+                "dark" -> true
+                "light" -> false
+                else -> systemDark
+            }
+            OplLinkTheme(darkTheme = darkTheme) {
                 AppRoot(
                     repository = repository,
                     model = model,
                     initialLink = pairingLink,
                     onPairLinkConsumed = { pairingLink = null },
+                    oidcCallbackUri = oidcCallbackUri,
+                    onOidcCallbackConsumed = { oidcCallbackUri = null },
                     shareIntent = externalShare,
                     onShareIntentConsumed = { externalShare = null },
                     appUpdater = appUpdater,
+                    appearanceMode = appearanceMode,
+                    onAppearanceChange = { next ->
+                        val normalized = next.takeIf { it in setOf("system", "light", "dark") } ?: "system"
+                        appearanceMode = normalized
+                        prefs.edit().putString(PREF_APPEARANCE, normalized).apply()
+                    },
                 )
             }
         }
@@ -52,8 +73,9 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        pairingLink = intent.dataString.takeIf(::isPairLink)
-        externalShare = intent.takeIf(::isShareIntent)?.let(::copyShareIntent)
+        intent.dataString?.takeIf(::isPairLink)?.let { pairingLink = it }
+        intent.dataString?.takeIf(::isOidcCallback)?.let { oidcCallbackUri = it }
+        intent.takeIf(::isShareIntent)?.let(::copyShareIntent)?.let { externalShare = it }
         intent.data = null
     }
 
@@ -69,6 +91,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         if (pairingLink != null) outState.putString(STATE_PAIR_LINK, pairingLink)
+        if (oidcCallbackUri != null) outState.putString(STATE_OIDC_CALLBACK, oidcCallbackUri)
         externalShare?.let { share ->
             share.getCharSequenceExtra(Intent.EXTRA_TEXT)?.let { outState.putString(STATE_SHARE_TEXT, it.toString()) }
             val uris = sharedUris(share)
@@ -94,6 +117,10 @@ class MainActivity : ComponentActivity() {
 
     private fun isPairLink(value: String?): Boolean = value?.startsWith("opllink://pair?", ignoreCase = true) == true
 
+    private fun isOidcCallback(value: String?): Boolean =
+        value?.startsWith("opllink://oauth/callback", ignoreCase = true) == true ||
+            value?.startsWith("cn.onepersonlab.opl.link://oauth/callback", ignoreCase = true) == true
+
     private fun isShareIntent(value: Intent?): Boolean =
         value?.action in setOf(Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE)
 
@@ -104,7 +131,10 @@ class MainActivity : ComponentActivity() {
     }.distinct().take(5)
 
     private companion object {
+        const val PREFS_NAME = "opl_link_prefs"
+        const val PREF_APPEARANCE = "opl_link_appearance"
         const val STATE_PAIR_LINK = "pairing_link"
+        const val STATE_OIDC_CALLBACK = "oidc_callback_uri"
         const val STATE_SHARE_TEXT = "share_text"
         const val STATE_SHARE_URIS = "share_uris"
         const val STATE_SHARE_MIME = "share_mime"

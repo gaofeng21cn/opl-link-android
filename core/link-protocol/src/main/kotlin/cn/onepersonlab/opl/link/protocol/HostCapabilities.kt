@@ -98,7 +98,7 @@ data class HostPlatformInfo(
                 normalized in setOf("win32", "windows", "win") -> HostPlatformKind.WINDOWS
                 normalized in setOf("linux", "ubuntu", "debian") -> HostPlatformKind.LINUX
                 normalized == "android" -> HostPlatformKind.ANDROID
-                normalized == "cloud" -> HostPlatformKind.CLOUD
+                normalized in setOf("cloud", "docker", "container", "sandbox", "remote-cloud") -> HostPlatformKind.CLOUD
                 else -> {
                     val hint = fallbackName?.trim()?.lowercase().orEmpty()
                     when {
@@ -108,7 +108,7 @@ data class HostPlatformInfo(
                             "平板" in hint || PAD_WORD.containsMatchIn(hint) -> HostPlatformKind.ANDROID
                         "windows" in hint || WIN_WORD.containsMatchIn(hint) -> HostPlatformKind.WINDOWS
                         "linux" in hint || "ubuntu" in hint || "debian" in hint -> HostPlatformKind.LINUX
-                        "cloud" in hint || "云端" in hint -> HostPlatformKind.CLOUD
+                        "cloud" in hint || "docker" in hint || "云端" in hint -> HostPlatformKind.CLOUD
                         else -> HostPlatformKind.DEVICE
                     }
                 }

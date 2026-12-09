@@ -1,8 +1,10 @@
 package cn.onepersonlab.opl.link.ui
 
 import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -27,6 +29,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import cn.onepersonlab.opl.link.protocol.HostPlatformInfo
+import cn.onepersonlab.opl.link.protocol.HostPlatformKind
 import cn.onepersonlab.opl.link.protocol.PairingLink
 import cn.onepersonlab.opl.link.protocol.RemoteWire
 import cn.onepersonlab.opl.link.transport.*
@@ -112,6 +115,9 @@ internal fun ConnectionSheet(
     onSignOut: () -> Unit,
     dismiss: () -> Unit,
     onAccountChanged: ((GatewayProfile?, GatewayUsageSummary?) -> Unit)? = null,
+    onBeginOidcSignIn: (() -> GatewayOidcAuthRequest)? = null,
+    oidcBusy: Boolean = false,
+    onDiscoveredHosts: ((List<GatewayHost>) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -172,6 +178,7 @@ internal fun ConnectionSheet(
             usage = summary.second
             onAccountChanged?.invoke(summary.first, summary.second)
         }
+        onDiscoveredHosts?.invoke(loadedHosts)
         if (loadedHosts.isEmpty() && !silentEmpty) {
             feedback = null
         }
@@ -181,8 +188,8 @@ internal fun ConnectionSheet(
         if (initialLink != null) acceptInput(initialLink)
     }
     LaunchedEffect(initialProfile, initialUsage) {
-        if (profile == null && initialProfile != null) profile = initialProfile
-        if (usage == null && initialUsage != null) usage = initialUsage
+        profile = initialProfile
+        usage = initialUsage
     }
     LaunchedEffect(account) {
         try {
@@ -300,14 +307,26 @@ internal fun ConnectionSheet(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text("OPL Cloud 账号与设备", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-            if (busy || !restored) LinearProgressIndicator(Modifier.fillMaxWidth())
-            feedback?.let {
+            if (busy || oidcBusy || !restored) LinearProgressIndicator(Modifier.fillMaxWidth())
+            feedback?.let { message ->
+                val isForbidden = "尚未开通" in message
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(it, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodyMedium)
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(message, style = MaterialTheme.typography.bodyMedium)
+                        if (isForbidden) {
+                            FilledTonalButton(
+                                onClick = {
+                                    val targetUrl = usage?.origins?.cloud ?: GatewayEcosystemOrigins.PRODUCTION.cloud
+                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl))) }
+                                        .onFailure { feedback = "无法打开系统浏览器，请手动访问 $targetUrl" }
+                                },
+                            ) { Text("前往 OPL Cloud 开通服务") }
+                        }
+                    }
                 }
             }
 
@@ -335,10 +354,31 @@ internal fun ConnectionSheet(
                 if (signedIn == null) {
                     Text(if (verifying) "双重验证" else "登录 OPL Cloud 账号", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "登录后可查看账户余额与今日用量，并自动发现账号下在线的 Mac、Linux、Windows 或 Android 平板设备。",
+                        "OPL Cloud 与 OPL Gateway 共用同一账号，登录后可查看账户余额、今日用量并自动发现云端与本地设备。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (!verifying && onBeginOidcSignIn != null) {
+                        Button(
+                            enabled = !busy && !oidcBusy,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                runCatching {
+                                    val req = onBeginOidcSignIn()
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(req.authorizeUrl)))
+                                }.onFailure {
+                                    feedback = "无法拉起系统浏览器完成 OPL Cloud 登录，可使用下方邮箱密码登录。"
+                                }
+                            },
+                        ) {
+                            Text(if (oidcBusy) "正在完成 OPL Cloud 授权…" else "使用 OPL Cloud 登录（支持通行密钥）")
+                        }
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            HorizontalDivider(Modifier.weight(1f))
+                            Text("或使用账号密码登录", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            HorizontalDivider(Modifier.weight(1f))
+                        }
+                    }
                     if (verifying) {
                         OutlinedTextField(verificationCode, { verificationCode = it.trim() }, Modifier.fillMaxWidth(),
                             enabled = !busy, singleLine = true, label = { Text("验证器验证码") },
@@ -420,39 +460,80 @@ internal fun ConnectionSheet(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     } else {
-                        hosts.forEach { host ->
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Row(
-                                    Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        val cloudHosts = hosts.filter { HostPlatformInfo.resolve(it.platform, it.name).kind == HostPlatformKind.CLOUD }
+                        val localHosts = hosts.filter { HostPlatformInfo.resolve(it.platform, it.name).kind != HostPlatformKind.CLOUD }
+                        val sections = buildList {
+                            if (cloudHosts.isNotEmpty()) add("OPL Cloud 云端工作空间" to cloudHosts)
+                            if (localHosts.isNotEmpty()) add("我的本地设备" to localHosts)
+                        }
+                        sections.forEach { (sectionTitle, sectionHosts) ->
+                            Text(sectionTitle, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            sectionHosts.forEach { host ->
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                                    modifier = Modifier.fillMaxWidth(),
                                 ) {
-                                    HostDeviceGlyph(
-                                        platform = host.platform,
-                                        hostName = host.name,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                    Column(Modifier.weight(1f)) {
-                                        val platformLabel = HostPlatformInfo.resolve(host.platform, host.name).displayLabel
-                                        Text(host.name, style = MaterialTheme.typography.bodyLarge)
-                                        Text(
-                                            "$platformLabel · " + if (host.online) "远程在线 · 可连接" else "离线",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    Row(
+                                        Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        HostDeviceGlyph(
+                                            platform = host.platform,
+                                            hostName = host.name,
+                                            color = MaterialTheme.colorScheme.primary,
                                         )
-                                    }
-                                    FilledTonalButton(enabled = !busy && host.online, onClick = {
-                                        launchWork("未能连接这台设备，请刷新目录并检查远程访问设置。") {
-                                            onConnected(withContext(Dispatchers.IO) { account.enroll(host) })
+                                        Column(Modifier.weight(1f)) {
+                                            val platformLabel = HostPlatformInfo.resolve(host.platform, host.name).displayLabel
+                                            Text(host.name, style = MaterialTheme.typography.bodyLarge)
+                                            Text(
+                                                "$platformLabel · " + if (host.online) "远程在线 · 可连接" else "离线",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
                                         }
-                                    }) { Text("连接") }
+                                        FilledTonalButton(enabled = !busy && host.online, onClick = {
+                                            launchWork("未能连接这台设备，请刷新目录并检查远程访问设置。") {
+                                                onConnected(withContext(Dispatchers.IO) { account.enroll(host) })
+                                            }
+                                        }) { Text("连接") }
+                                    }
                                 }
                             }
+                        }
+                    }
+                    if (usage?.linkServiceEnabled == false) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("当前账号尚未开通 OPL Link 跨设备服务。", style = MaterialTheme.typography.bodySmall)
+                                FilledTonalButton(onClick = {
+                                    val targetUrl = usage?.origins?.cloud ?: GatewayEcosystemOrigins.PRODUCTION.cloud
+                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl))) }
+                                        .onFailure { feedback = "无法打开浏览器，请访问 $targetUrl" }
+                                }) { Text("前往 OPL Cloud 开通服务") }
+                            }
+                        }
+                    }
+                    val origins = usage?.origins ?: GatewayEcosystemOrigins.PRODUCTION
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(
+                            "OPL Cloud" to origins.cloud,
+                            "OPL Gateway" to origins.gateway,
+                            "服务状态" to origins.status,
+                        ).forEach { (label, url) ->
+                            TextButton(
+                                onClick = {
+                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                                        .onFailure { feedback = "无法打开浏览器，请手动访问 $url" }
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            ) { Text(label, style = MaterialTheme.typography.labelSmall) }
                         }
                     }
                 }

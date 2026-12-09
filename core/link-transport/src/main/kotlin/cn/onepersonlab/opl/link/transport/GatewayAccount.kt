@@ -22,16 +22,55 @@ class GatewayAccount(private val repo: LinkRepository) {
         val freshSession = if (active.expiresAt in 1..(System.currentTimeMillis() + 60_000)) {
             refresh(active)
         } else active
+        val isOidc = freshSession.authKind == "oidc"
         val (profile, usage) = try {
-            api.accountSummary(freshSession.access)
+            api.accountSummary(freshSession.access, isOidc = isOidc)
         } catch (error: GatewayHttpError) {
             if (error.status != 401) throw error
             val renewed = refresh(freshSession)
-            api.accountSummary(renewed.access)
+            api.accountSummary(renewed.access, isOidc = renewed.authKind == "oidc")
         }
         val latest = stored() ?: freshSession
-        save(Session(profile, latest.access, latest.refresh, latest.expiresAt, latest.scope))
-        return profile to usage
+        val resolvedProfile = if (profile.id.isBlank() || profile.email.isBlank()) latest.profile else profile
+        save(Session(resolvedProfile, latest.access, latest.refresh, latest.expiresAt, latest.scope, latest.authKind))
+        return resolvedProfile to usage
+    }
+
+    @Synchronized fun beginOidc(): GatewayOidcAuthRequest {
+        check(stored() == null) { "请先退出当前 OPL Cloud 账号。" }
+        challenge = null
+        return GatewayApi.beginOidcAuthorization()
+    }
+
+    @Synchronized fun completeOidc(callbackUri: String, authReq: GatewayOidcAuthRequest): GatewayProfile {
+        check(stored() == null) { "请先退出当前 OPL Cloud 账号。" }
+        val parsed = java.net.URI(callbackUri)
+        val params = parsed.rawQuery.orEmpty().split('&').mapNotNull { entry ->
+            val idx = entry.indexOf('=')
+            if (idx <= 0) null else java.net.URLDecoder.decode(entry.substring(0, idx), "UTF-8") to
+                java.net.URLDecoder.decode(entry.substring(idx + 1), "UTF-8")
+        }.toMap()
+        if (!params["error"].isNullOrBlank()) {
+            throw GatewayError("已取消 OPL Cloud 登录授权。")
+        }
+        val code = params["code"]?.trim().orEmpty()
+        val state = params["state"]?.trim().orEmpty()
+        if (code.isEmpty() || state != authReq.state) {
+            throw GatewayError("登录请求状态校验未通过，请重新登录。")
+        }
+        val tokenValue = api.exchangeOidcCode(code, authReq.codeVerifier, authReq.redirectUri, authReq.clientId)
+        val access = GatewayApi.token(tokenValue, "access_token")
+        val refreshToken = runCatching { GatewayApi.token(tokenValue, "refresh_token") }.getOrDefault("")
+        val expiresAt = tokenValue["expires_in"]?.let {
+            val seconds = RemoteWire.integer(it, 1, (Long.MAX_VALUE - System.currentTimeMillis()) / 1000)
+            System.currentTimeMillis() + seconds * 1000
+        } ?: 0L
+        val profile = api.oidcIdentity(access)
+        save(Session(profile, access, refreshToken, expiresAt, null, "oidc"))
+        challenge = null
+        grant = null
+        directory = emptyList()
+        return profile
     }
 
     @Synchronized fun login(email: String, password: String): GatewayLoginResult {
@@ -92,6 +131,23 @@ class GatewayAccount(private val repo: LinkRepository) {
         return entries
     }
 
+    @Synchronized fun lastDirectory(): List<GatewayHost> = directory
+
+    @Synchronized fun syncDiscoveredHosts(discovered: List<GatewayHost> = directory): List<HostRef> {
+        val active = stored() ?: return repo.hosts()
+        if (discovered.isEmpty()) return repo.hosts()
+        val existingKeys = repo.hosts().map { it.key }.toSet()
+        for (host in discovered) {
+            if (!host.online) continue
+            if (active.scope != null && active.scope != host.scope) continue
+            val discoveredKey = PairedHost.keyFor(host.scope, host.hostId, true)
+            val qrKey = PairedHost.keyFor(host.scope, host.hostId, false)
+            if (discoveredKey in existingKeys || qrKey in existingKeys) continue
+            runCatching { enroll(host) }
+        }
+        return repo.hosts()
+    }
+
     @Synchronized fun enroll(host: GatewayHost): HostRef {
         val active = requireSession()
         check(active.scope == host.scope && host.online && host in directory) { "请刷新设备目录后重试。" }
@@ -111,10 +167,12 @@ class GatewayAccount(private val repo: LinkRepository) {
             revocationFailed = true
         }
         repo.vault.remove(SESSION_KEY)
-        try {
-            api.logout(active.access, active.refresh)
-        } catch (_: Exception) {
-            revocationFailed = true
+        if (active.authKind != "oidc" && active.refresh.isNotEmpty()) {
+            try {
+                api.logout(active.access, active.refresh)
+            } catch (_: Exception) {
+                revocationFailed = true
+            }
         }
         if (revocationFailed) throw GatewayError("已退出本机账号，部分远程会话的撤销结果待确认。")
     }
@@ -132,22 +190,40 @@ class GatewayAccount(private val repo: LinkRepository) {
     }
 
     private fun refresh(session: Session): Session {
-        val next = credentials(api.refresh(session.refresh), session.profile, session.scope)
+        val next = if (session.authKind == "oidc") {
+            if (session.refresh.isEmpty()) throw GatewayError("OPL Cloud 登录已过期，请重新登录。")
+            val refreshed = api.refreshOidc(session.refresh)
+            val access = GatewayApi.token(refreshed, "access_token")
+            val rotatedRefresh = runCatching { GatewayApi.token(refreshed, "refresh_token") }.getOrDefault(session.refresh)
+            val expiresAt = refreshed["expires_in"]?.let {
+                val seconds = RemoteWire.integer(it, 1, (Long.MAX_VALUE - System.currentTimeMillis()) / 1000)
+                System.currentTimeMillis() + seconds * 1000
+            } ?: 0L
+            Session(session.profile, access, rotatedRefresh, expiresAt, session.scope, "oidc")
+        } else {
+            credentials(api.refresh(session.refresh), session.profile, session.scope, session.authKind)
+        }
         save(next)
         return next
     }
 
-    private class Session(val profile: GatewayProfile, val access: String, val refresh: String,
-                          val expiresAt: Long, val scope: String?) {
-        fun withScope(value: String) = Session(profile, access, refresh, expiresAt, value)
+    private class Session(
+        val profile: GatewayProfile,
+        val access: String,
+        val refresh: String,
+        val expiresAt: Long,
+        val scope: String?,
+        val authKind: String? = null,
+    ) {
+        fun withScope(value: String) = Session(profile, access, refresh, expiresAt, value, authKind)
     }
 
-    private fun credentials(value: JsonValue, profile: GatewayProfile, scope: String?): Session {
+    private fun credentials(value: JsonValue, profile: GatewayProfile, scope: String?, authKind: String? = null): Session {
         val expiresAt = value["expires_in"]?.let {
             val seconds = RemoteWire.integer(it, 1, (Long.MAX_VALUE - System.currentTimeMillis()) / 1000)
             System.currentTimeMillis() + seconds * 1000
         } ?: 0L
-        return Session(profile, GatewayApi.token(value, "access_token"), GatewayApi.token(value, "refresh_token"), expiresAt, scope)
+        return Session(profile, GatewayApi.token(value, "access_token"), GatewayApi.token(value, "refresh_token"), expiresAt, scope, authKind)
     }
 
     private fun save(session: Session) {
@@ -161,6 +237,7 @@ class GatewayAccount(private val repo: LinkRepository) {
             "refresh" to str(session.refresh),
             "expiresAt" to num(session.expiresAt),
             "scope" to session.scope?.let(::str),
+            "authKind" to session.authKind?.let(::str),
         ))
     }
 
@@ -172,12 +249,15 @@ class GatewayAccount(private val repo: LinkRepository) {
             balance = (it["balance"] as? JsonValue.Number)?.value?.toDouble(),
             currency = it["currency"]?.string?.trim()?.takeIf { c -> c.isNotEmpty() } ?: "USD",
         )
+        val authKind = it["authKind"]?.string?.trim()?.takeIf { k -> k.isNotEmpty() }
+        val refreshTok = if (authKind == "oidc") it["refresh"]?.string.orEmpty() else GatewayApi.token(it, "refresh")
         Session(
             profile = profile,
             access = GatewayApi.token(it, "access"),
-            refresh = GatewayApi.token(it, "refresh"),
+            refresh = refreshTok,
             expiresAt = RemoteWire.integer(it["expiresAt"]),
             scope = it["scope"]?.string,
+            authKind = authKind,
         )
     }
 

@@ -23,6 +23,8 @@ class HostConnection internal constructor(
 
     lateinit var capabilities: HostCapabilities
         private set
+    var rawCapabilities: Set<String> = emptySet()
+        private set
     var cwd: String? = null
         private set
     private var acceptsGzip = false
@@ -50,7 +52,8 @@ class HostConnection internal constructor(
         require(expectedHostId.isNotEmpty() && value["host"]?.text("id") == expectedHostId)
         capabilities = HostCapabilities.decode(value)
         cwd = value["cwd"]?.string
-        acceptsGzip = value["capabilities"]?.items()?.any { it.string == "gzipResponse" } == true
+        rawCapabilities = value["capabilities"]?.items()?.mapNotNull { it.string }?.toSet().orEmpty()
+        acceptsGzip = "gzipResponse" in rawCapabilities
         return capabilities
     }
 
@@ -113,8 +116,9 @@ class HostConnection internal constructor(
     }
 
     /** Blocks on a background reader until rollover, EOF or close. */
-    fun consumeEvents(onEvent: (OwnerEvent) -> Unit) {
-        withHandle("events", "GET", null, mapOf("accept" to "text/event-stream")) { id, status, metadata ->
+    fun consumeEvents(partial: Boolean = "streamingDrafts" in rawCapabilities, onEvent: (OwnerEvent) -> Unit) {
+        val routePath = if (partial) "events?partial=1" else "events"
+        withHandle(routePath, "GET", null, mapOf("accept" to "text/event-stream")) { id, status, metadata ->
             if (status != 200) throw HostError(status)
             require(metadata["content-type"]?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT) == "text/event-stream")
             val parser = SseByteParser()

@@ -245,4 +245,51 @@ class OwnerProjectionTest {
         assertEquals("普通消息\n不触发修改", plain.text)
         assertFalse(plain.hadCrossBackendHandoff)
     }
+
+    @Test
+    fun applyStreamingDraftUpdatesAndClearsDraftItemsAndArtifactsDeduplicates() {
+        val thread = CanonicalThread(
+            canonicalThreadId = "t-stream",
+            title = "Stream",
+            project = ProjectIdentity.Temporary,
+            projectLabel = "temp",
+            updatedAtMillis = java.math.BigDecimal.ZERO,
+            snapshot = json(
+                """
+                {
+                  "id":"t-stream",
+                  "artifactsSummary":[{"relativePath":"./src/App.kt","kind":"referenced"}],
+                  "turns":[
+                    {
+                      "id":"turn-1",
+                      "items":[
+                        {"type":"userMessage","text":"hi"},
+                        {"type":"fileChange","changes":[{"path":"src/App.kt"},{"path":"src/../escape.kt"},{"path":"docs/Guide.md"}]},
+                        {"type":"agentMessage","artifacts":[{"path":"docs/Plan.md","kind":"referenced"}]}
+                      ]
+                    }
+                  ]
+                }
+                """.trimIndent(),
+            ),
+        )
+        val drafted = thread.applyStreamingDraft(turnId = "turn-1", itemId = "item-x", text = "Partial reply", reasoning = "Thinking...")
+        val turnItems = (drafted.snapshot["turns"] as JsonValue.Array).values.first()["items"] as JsonValue.Array
+        assertEquals("Thinking...", turnItems.values.first { it["type"]?.string == "reasoning" }["text"]?.string)
+        assertEquals("Partial reply", turnItems.values.first { it["type"]?.string == "agentMessage" && it["id"]?.string == "item-x" }["text"]?.string)
+
+        val cleared = drafted.applyStreamingDraft(turnId = "turn-1", itemId = "item-x", clear = true)
+        val afterClear = (cleared.snapshot["turns"] as JsonValue.Array).values.first()["items"] as JsonValue.Array
+        assertFalse(afterClear.values.any { it["id"]?.string?.startsWith("item-x") == true })
+
+        val arts = thread.artifacts()
+        assertEquals(
+            listOf(
+                ThreadArtifactRef("src/App.kt", "changed"),
+                ThreadArtifactRef("docs/Guide.md", "changed"),
+                ThreadArtifactRef("docs/Plan.md", "referenced"),
+            ),
+            arts,
+        )
+    }
 }

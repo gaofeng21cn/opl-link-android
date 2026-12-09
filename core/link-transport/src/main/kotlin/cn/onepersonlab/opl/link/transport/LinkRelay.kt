@@ -58,7 +58,7 @@ internal class LinkRelay(
         catch (error: ExecutionException) { throw error.cause ?: error }
         catch (error: TimeoutException) {
             synchronized(this) {
-                val cause = if (phase == Phase.RTC) LinkRtcUnavailable() else IOException("与电脑建立连接超时")
+                val cause = if (phase == Phase.RTC) LinkRtcUnavailable() else IOException("与设备建立连接超时")
                 finish(cause)
                 throw cause
             }
@@ -206,7 +206,7 @@ internal class LinkRelay(
         val id = reply.payload.text("requestId")
         when (reply.type) {
             "rpc.response" -> pending.remove(id)?.complete(reply.payload["result"] ?: JsonValue.Null)
-            "rpc.error" -> pending.remove(id)?.completeExceptionally(IOException("电脑未接受请求"))
+            "rpc.error" -> pending.remove(id)?.completeExceptionally(IOException("设备未接受请求"))
             else -> throw IOException("无效的宿主响应")
         }
     }
@@ -262,7 +262,7 @@ internal class LinkRelay(
     }
     override fun onClosing(webSocket: WebSocket, code: Int, reason: String) = close()
     override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = close()
-    @Synchronized override fun close() = finish(IOException("与电脑的连接已关闭"))
+    @Synchronized override fun close() = finish(IOException("与设备的连接已关闭"))
 
     private fun finish(error: IOException) {
         if (phase == Phase.CLOSED) return
