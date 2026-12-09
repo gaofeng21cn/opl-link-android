@@ -34,6 +34,8 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
     val harness: Harness? get() = selectedHarness
     var target by mutableStateOf<Target?>(null)
         private set
+    var composingNew by mutableStateOf(false)
+        private set
     var connection by mutableStateOf<HostConnection?>(null)
         private set
     var capabilities by mutableStateOf<HostCapabilities?>(null)
@@ -72,6 +74,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
     private val draftsSaving = ConcurrentHashMap<String, Job>()
     private var generation = 0L
     private var eventRefresh: Job? = null
+    private var lastEventRefreshAt = 0L
     private var evidenceTicker: Job? = null
     private var connectJob: Job? = null
     private var scrollKey = 0
@@ -104,6 +107,14 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
     val canForkLockedThread: Boolean
         get() = canWrite && target?.thread != null && detail?.readOnly != true &&
             selectedHarness?.id == "codex" && "forkThread" in selectedHarness?.capabilities.orEmpty()
+
+    val canHandoffToAgyCli: Boolean
+        get() {
+            val thread = detail ?: return false
+            if (!thread.readOnly || connection == null || busy || unknown) return false
+            val cli = harnesses.singleOrNull { it.id == "antigravity-cli" } ?: return false
+            return cli.online && cli.writable && "startTurn" in cli.capabilities
+        }
 
     private fun releaseIdleThread(previous: Target?) {
         val threadId = previous?.thread ?: return
@@ -192,7 +203,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                status = "账号已退出，部分电脑的授权撤销仍待确认。"
+                status = "账号已退出，部分设备的授权撤销仍待确认。"
             }
             refreshPairedHosts()
         }
@@ -212,6 +223,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         selectedHarness = null
         selectedFilterId = null
         target = null
+        composingNew = false
         showArchived = false
         transientListFailures = 0
         transientPendingFailures = 0
@@ -232,6 +244,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
 
     fun selectFilter(filterId: String?) {
         val host = selectedHost ?: return
+        composingNew = false
         if (selectedFilterId == filterId && selectedHarness == null && target?.thread == null) return
         if (filterId == null) {
             releaseIdleThread(target)
@@ -264,6 +277,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
 
     fun selectHarness(harness: Harness) {
         val host = selectedHost ?: return
+        composingNew = false
         if (selectedHarness?.id == harness.id && selectedFilterId == harness.filterId && target?.thread == null) return
         releaseIdleThread(target)
         saveDraft()
@@ -282,14 +296,16 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
 
     fun newConversation(harness: Harness) {
         if (!harness.writable || !harness.supports(LinkInvokeMethod.startTurn)) {
-            status = "这个 Harness 当前只支持查看会话。"
+            status = "这个工具当前只支持查看会话。"
             return
         }
         selectHarness(harness)
+        composingNew = true
     }
 
     fun openThread(thread: CanonicalThread) {
         val host = selectedHost ?: return
+        composingNew = false
         if (target?.thread != null && target?.thread != thread.canonicalThreadId) {
             releaseIdleThread(target)
         }
@@ -318,9 +334,20 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
             releaseIdleThread(target)
             saveDraft()
             generation++
+            composingNew = false
             target = selectedHarness?.let { Target(selectedHost?.key.orEmpty(), it.id, null) }
             detail = null
             draft = ""
+            pending = emptyList()
+            canConfirm = false
+            threadLockedConflict = false
+            scrollKey++
+            loadDraft()
+        } else if (composingNew) {
+            saveDraft()
+            generation++
+            composingNew = false
+            detail = null
             pending = emptyList()
             canConfirm = false
             threadLockedConflict = false
@@ -353,7 +380,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         unknown = false
         canConfirm = false
         viewModelScope.launch(Dispatchers.IO) { repo.removeUiState(uncertainKey(host.key)) }
-        status = "电脑最新状态已核对，不确定提示已清除。"
+        status = "设备最新状态已核对，不确定提示已清除。"
     }
 
     fun requestReadback() {
@@ -460,7 +487,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
             LinkInvokeMethod.steerTurn
         } else LinkInvokeMethod.startTurn
         if (!harness.supports(method, snapshot.takeIf { method == LinkInvokeMethod.steerTurn })) {
-            status = "这个 Harness 暂不支持发送或插话。"
+            status = "这个工具暂不支持发送或插话。"
             return
         }
         threadLockedConflict = false
@@ -480,6 +507,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
                     saveDraft()
                     val createdThreadId = result["threadId"]?.string
                     if ((active.thread == null || forkLockedThread) && !createdThreadId.isNullOrBlank() && createdThreadId != active.thread) {
+                        composingNew = false
                         target = Target(active.host, harness.id, createdThreadId)
                         detail = null
                         scrollKey++
@@ -511,7 +539,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         val turn = activeTurn(thread) ?: return
         val hostConnection = connection ?: return
         if (!canWrite || !harness.supports(LinkInvokeMethod.interruptTurn, thread)) return
-        mutate(LinkInvokeMethod.interruptTurn, active, generation, onSuccess = { status = "已请求电脑停止当前轮次。" }) { requestId, _ ->
+        mutate(LinkInvokeMethod.interruptTurn, active, generation, onSuccess = { status = "已请求设备停止当前轮次。" }) { requestId, _ ->
             hostConnection.invoke(LinkInvokeMethod.interruptTurn, payload(active, thread.canonicalThreadId,
                 "turnId" to str(turn)), requestId)
         }
@@ -561,21 +589,75 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         val source = detail ?: return
         val cli = harnesses.singleOrNull { it.id == "antigravity-cli" } ?: return
         val hostConnection = connection ?: return
-        if (!canWrite || !cli.online || !cli.writable || draft.isBlank()) {
-            status = "请确保 Antigravity 可写并填写接力说明。"
+        val text = buildHandoffPrompt(source, draft.trim())
+        if ((!source.readOnly && !canWrite) || busy || unknown || !cli.online || !cli.writable || "startTurn" !in cli.capabilities) {
+            status = "请确认 Antigravity CLI 在线且可写后再试。"
             return
         }
-        val text = draft.trim()
+        val run = generation
         val delegated = active.copy(harness = cli.id, thread = null)
-        mutate(LinkInvokeMethod.startTurn, delegated, generation, onSuccess = {
-            draft = ""
-            saveDraft()
-            newConversation(cli)
-        }) { requestId, _ ->
-            val input = obj("harnessId" to str(cli.id), "prompt" to str(text),
-                "handoffFrom" to obj("threadId" to str(source.canonicalThreadId), "harnessId" to str(source.harnessId)))
+        mutate(
+            LinkInvokeMethod.startTurn,
+            delegated,
+            run,
+            onSuccessWithResult = { result ->
+                if (run == generation) {
+                    draft = ""
+                    saveDraft()
+                    selectedHarness = cli
+                    selectedFilterId = cli.filterId
+                    val createdThreadId = result["threadId"]?.string?.takeIf { it.isNotBlank() }
+                    if (createdThreadId != null) {
+                        composingNew = false
+                        target = Target(active.host, cli.id, createdThreadId)
+                        detail = null
+                        scrollKey++
+                        refreshThread()
+                        listPending()
+                    } else {
+                        newConversation(cli)
+                    }
+                    status = "已接力到 Antigravity CLI。"
+                }
+            },
+        ) { requestId, _ ->
+            val input = obj(
+                "harnessId" to str(cli.id),
+                "prompt" to str(text),
+                "handoffFrom" to obj("threadId" to str(source.canonicalThreadId), "harnessId" to str(source.harnessId)),
+            )
             hostConnection.invoke(LinkInvokeMethod.startTurn, input, requestId)
         }
+    }
+
+    private fun buildHandoffPrompt(source: CanonicalThread, customNote: String): String {
+        if (customNote.isNotEmpty()) return customNote
+        val lines = mutableListOf(
+            "请接手继续处理以下只读会话的任务：",
+            "会话标题：${source.title}",
+        )
+        source.snapshot["cwd"]?.string?.takeIf { it.isNotBlank() }?.let {
+            lines.add("工作目录：$it")
+        }
+        val recentTurns = (source.snapshot["turns"] as? JsonValue.Array)?.values.orEmpty().takeLast(3)
+        val snippets = recentTurns.flatMap { turn ->
+            (turn["items"] as? JsonValue.Array)?.values.orEmpty().mapNotNull { item ->
+                val kind = item["type"]?.string
+                if (kind !in setOf("userMessage", "agentMessage", "assistantMessage")) return@mapNotNull null
+                val raw = item["text"]?.string ?: item["message"]?.string
+                    ?: (item["content"] as? JsonValue.Array)?.values?.mapNotNull { it.string ?: it["text"]?.string }?.joinToString("\n")
+                    ?: return@mapNotNull null
+                val clean = if (kind == "userMessage") CanonicalThread.sanitizeUserMessageBody(raw).text else raw
+                val trimmed = clean.trim().take(280)
+                if (trimmed.isEmpty()) null else "${if (kind == "userMessage") "用户" else "助手"}：$trimmed"
+            }
+        }.takeLast(4)
+        if (snippets.isNotEmpty()) {
+            lines.add("近期上下文摘要：")
+            lines.addAll(snippets)
+        }
+        lines.add("请结合工作区现状继续推进并给出下一步建议。")
+        return lines.joinToString("\n")
     }
 
     internal fun answer(reply: ApprovalReply) {
@@ -585,7 +667,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         val hostConnection = connection ?: return
         if (!canWrite || !harness.supports(LinkInvokeMethod.respondToServerRequest, thread) ||
             !reply.matches(active.host, thread, pending)) {
-            status = "此 Harness 不支持处理该请求。"
+            status = "此工具不支持处理该请求。"
             return
         }
         val current = pending.singleOrNull { sameRequest(it, reply.request) } ?: return
@@ -632,7 +714,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
                     loading = false
                     connection = null
                     transportEvidence = null
-                    status = "无法连接 " + host.name + "，请确认电脑在线。"
+                    status = "无法连接 " + host.name + "，请确认设备在线。"
                 }
             }
         }
@@ -717,7 +799,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
                     withContext(Dispatchers.IO) { cache(host.key).saveDirectory(result) }
                 }
                 transientListFailures = 0
-                if (status?.startsWith("读取电脑对话") == true || status?.startsWith("已连接") == true) {
+                if (status?.startsWith("读取设备对话") == true || status?.startsWith("读取电脑对话") == true || status?.startsWith("已连接") == true) {
                     status = null
                 }
                 threads = CanonicalDirectory.decode(result).filter {
@@ -732,7 +814,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
                     loading = false
                     transientListFailures++
                     if (transientListFailures >= 3 || threads.isEmpty()) {
-                        status = "读取电脑对话列表失败。"
+                        status = "读取设备对话列表失败。"
                     }
                 }
             }
@@ -768,7 +850,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
             } catch (_: Exception) {
                 if (run == generation) {
                     loading = false
-                    status = "读取电脑对话失败。"
+                    status = "读取设备对话失败。"
                 }
             }
         }
@@ -795,7 +877,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
                 if (run == generation) {
                     transientPendingFailures++
                     if (transientPendingFailures >= 3) {
-                        status = "读取电脑待处理请求失败。"
+                        status = "读取设备待处理请求失败。"
                     }
                 }
             }
@@ -869,7 +951,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
                                 connection = recovered
                                 capabilities = recovered.capabilities
                                 harnesses = recovered.capabilities.harnesses
-                                status = "安全连接已恢复，正在读取电脑状态…"
+                                status = "安全连接已恢复，正在读取设备状态…"
                                 sampleTransportEvidence()
                                 startEvidenceTicker(host, recovered, run)
                                 listThreads()
@@ -889,7 +971,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
                                 transportEvidence = null
                                 loading = false
                                 evidenceTicker?.cancel()
-                                status = "电脑连接中断，请点击刷新或等待网络恢复后重连。"
+                                status = "设备连接中断，请点击刷新或等待网络恢复后重连。"
                             }
                         }
                     }
@@ -900,12 +982,25 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
     }
 
     private fun scheduleEventRefresh() {
-        eventRefresh?.cancel()
-        eventRefresh = viewModelScope.launch {
-            delay(350)
-            listThreads()
-            refreshThread()
-            listPending()
+        val now = System.currentTimeMillis()
+        val elapsed = now - lastEventRefreshAt
+        if (elapsed >= 500L) {
+            lastEventRefreshAt = now
+            eventRefresh?.cancel()
+            eventRefresh = viewModelScope.launch {
+                listThreads()
+                refreshThread()
+                listPending()
+            }
+        } else if (eventRefresh?.isActive != true) {
+            val remaining = (500L - elapsed).coerceAtLeast(150L)
+            eventRefresh = viewModelScope.launch {
+                delay(remaining)
+                lastEventRefreshAt = System.currentTimeMillis()
+                listThreads()
+                refreshThread()
+                listPending()
+            }
         }
     }
 
@@ -947,7 +1042,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
                     unknown = false
                     canConfirm = false
                     threadLockedConflict = false
-                    if (status == null) status = "电脑已确认操作。"
+                    if (status == null) status = "设备已确认操作。"
                     onSuccess()
                     onSuccessWithResult?.invoke(result)
                     listThreads()
@@ -971,14 +1066,14 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
                             threadLockedConflict = true
                             status = null
                         } else {
-                            status = error.message ?: "电脑拒绝了此操作。"
+                            status = error.message ?: "设备拒绝了此操作。"
                         }
                     }
                 } else if (recorded) {
                     markUncertain(host, ticket)
-                    if (run == generation) status = "操作结果尚未确认。刷新并核对电脑状态后再清除此提示。"
+                    if (run == generation) status = "操作结果尚未确认。刷新并核对设备状态后再清除此提示。"
                 } else if (run == generation) {
-                    status = "尚未提交操作。请确认电脑连接后重试。"
+                    status = "尚未提交操作。请确认设备连接后重试。"
                 }
             } finally {
                 busy = false
@@ -1064,6 +1159,7 @@ class CompanionModel(private val repo: LinkRepository) : ViewModel() {
         selectedHarness = null
         selectedFilterId = null
         target = null
+        composingNew = false
         connection = null
         capabilities = null
         harnesses = emptyList()

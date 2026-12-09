@@ -92,11 +92,11 @@ class ConnectionSheetTest {
     @Test
     fun connectionSheetExposesAccountAndPairingEntry() {
         compose.onNodeWithText("OPL Link").assertIsDisplayed()
-        compose.onNodeWithText("OPL 账号").assertIsDisplayed()
+        compose.onNodeWithText("OPL Cloud 账号与设备").assertIsDisplayed()
         compose.onNodeWithText("登录").assertIsDisplayed()
-        compose.onNodeWithText("使用二维码或配对链接").performClick()
+        compose.onNodeWithText("使用二维码或配对链接连接其他设备").performClick()
         compose.onNodeWithText("粘贴配对链接").assertIsDisplayed()
-        compose.onNodeWithText("查看电脑指纹").assertIsDisplayed()
+        compose.onNodeWithText("查看设备指纹").assertIsDisplayed()
     }
 
 }

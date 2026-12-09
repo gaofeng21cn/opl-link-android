@@ -49,6 +49,10 @@ internal fun ThreadReader(
     val scroll = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val awayFromLatest by remember { derivedStateOf { scroll.firstVisibleItemIndex != 0 || scroll.firstVisibleItemScrollOffset > 0 } }
+    val streaming = thread.snapshot["status"]?.get("type")?.string == "active" ||
+        (thread.snapshot["status"]?.get("activeFlags") as? JsonValue.Array)?.values?.any {
+            it.string?.contains("running", ignoreCase = true) == true
+        } == true
     Box(modifier.fillMaxWidth()) {
         // Item zero is the latest. Stable row keys anchor readers when either end grows.
         LazyColumn(
@@ -57,6 +61,20 @@ internal fun ThreadReader(
             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Top),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            if (streaming) {
+                item(key = "streaming-status", contentType = "streaming") {
+                    Surface(
+                        modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth(),
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                    ) {
+                        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("正在思考与生成回复…", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            LinearProgressIndicator(Modifier.fillMaxWidth())
+                        }
+                    }
+                }
+            }
             items(rows, key = MessageRow::key, contentType = { it.item["type"]?.string ?: "item" }) { row ->
                 TimelineItem(thread.canonicalThreadId, row, readItem)
             }
@@ -103,9 +121,11 @@ private fun TimelineItem(threadId: String, row: MessageRow, readItem: (String, S
         message -> colors.surface
         else -> colors.surfaceVariant
     }
+    val clipboard = LocalClipboardManager.current
     val sanitizedUser = remember(value, user) {
         if (user) CanonicalThread.sanitizeUserMessageBody(itemBody(value)) else null
     }
+    val resolvedBody = sanitizedUser?.text ?: remember(value) { itemBody(value) }
     Surface(modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth(), color = color, shape = MaterialTheme.shapes.medium) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (user) {
@@ -123,6 +143,18 @@ private fun TimelineItem(threadId: String, row: MessageRow, readItem: (String, S
                         )
                     }
                 }
+            } else if (message && resolvedBody.isNotBlank()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("OPL Link", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                    TextButton(
+                        onClick = { clipboard.setText(AnnotatedString(resolvedBody)) },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    ) { Text("复制", style = MaterialTheme.typography.labelSmall) }
+                }
             }
             if (!message) {
                 TextButton(onClick = { expanded = !expanded }, modifier = Modifier.align(Alignment.Start)) {
@@ -130,7 +162,7 @@ private fun TimelineItem(threadId: String, row: MessageRow, readItem: (String, S
                 }
             }
             if (message || expanded) {
-                val body = sanitizedUser?.text ?: remember(value) { itemBody(value) }
+                val body = resolvedBody
                 if (body.isNotBlank()) {
                     if (user) SelectionContainer { Text(body) }
                     else if (message) MarkdownText(body)
@@ -151,7 +183,7 @@ private fun TimelineItem(threadId: String, row: MessageRow, readItem: (String, S
                         }
                     }) { Text("查看完整内容") }
                 }
-                if (capped) Text("此项超过电脑单次传输上限，可在电脑上查看全文。", style = MaterialTheme.typography.bodySmall)
+                if (capped) Text("此项内容超过单次传输上限，可在原设备查看全文。", style = MaterialTheme.typography.bodySmall)
             }
         }
     }

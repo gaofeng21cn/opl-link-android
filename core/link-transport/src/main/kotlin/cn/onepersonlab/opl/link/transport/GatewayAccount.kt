@@ -86,7 +86,7 @@ class GatewayAccount(private val repo: LinkRepository) {
         }
         val (scope, entries) = result
         val renewed = requireSession()
-        check(renewed.scope == null || renewed.scope == scope) { "当前账号的电脑目录身份发生变化，请重新登录。" }
+        check(renewed.scope == null || renewed.scope == scope) { "当前账号的设备目录身份发生变化，请重新登录。" }
         if (renewed.scope == null) save(renewed.withScope(scope))
         directory = entries
         return entries
@@ -94,8 +94,8 @@ class GatewayAccount(private val repo: LinkRepository) {
 
     @Synchronized fun enroll(host: GatewayHost): HostRef {
         val active = requireSession()
-        check(active.scope == host.scope && host.online && host in directory) { "请刷新电脑目录后重试。" }
-        return repo.enrollDiscovered(host.scope, host.hostId, host.pinnedKey, relayGrant(active).value)
+        check(active.scope == host.scope && host.online && host in directory) { "请刷新设备目录后重试。" }
+        return repo.enrollDiscovered(host.scope, host.hostId, host.pinnedKey, relayGrant(active).value, host.platform.orEmpty())
     }
 
     @Synchronized fun signOut() {

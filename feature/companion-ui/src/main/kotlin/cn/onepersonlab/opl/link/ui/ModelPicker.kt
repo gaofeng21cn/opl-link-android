@@ -150,7 +150,7 @@ internal fun ModelPicker(
 
     AlertDialog(
         onDismissRequest = { open = false },
-        title = { Text("选择模型与推理强度") },
+        title = { Text("选择模型与思考深度") },
         text = {
             Column(
                 Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
@@ -158,7 +158,7 @@ internal fun ModelPicker(
             ) {
                 when {
                     failed -> {
-                        Text("未能读取模型列表（如刚启用本机节点，请先同步 OPL 账号）。", style = MaterialTheme.typography.bodyMedium)
+                        Text("未能读取模型列表（如刚启用本机节点，请先同步 OPL Cloud 账号）。", style = MaterialTheme.typography.bodyMedium)
                         TextButton(onClick = { failed = false; attempt++ }) { Text("重新读取") }
                     }
                     options == null -> Text("正在读取可用模型…")
@@ -173,7 +173,7 @@ internal fun ModelPicker(
                             }
                         }
                         if (!selected?.efforts.isNullOrEmpty()) {
-                            Text("推理强度", modifier = Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleSmall)
+                            Text("思考深度", modifier = Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleSmall)
                             val effortDefault = selected?.defaultEffort?.let { "默认（${effortLabel(it)}）" } ?: "沿用默认"
                             ChoiceRow(effortDefault, null, choice.effort == null) { onChange(choice.copy(effort = null)) }
                             selected?.efforts?.forEach { effort ->

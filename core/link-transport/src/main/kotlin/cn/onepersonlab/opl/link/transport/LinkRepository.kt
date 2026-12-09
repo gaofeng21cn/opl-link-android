@@ -40,7 +40,7 @@ class LinkRepository(
         .filter { it.startsWith("host:") && it != LEGACY_LOCAL_HOST_KEY }
         .mapNotNull(::load)
         .filter { it.token.isNotEmpty() }
-        .map { HostRef(it.key, it.name) }
+        .map { HostRef(it.key, it.name, it.platform) }
         .sortedWith(compareBy(HostRef::name, HostRef::key))
         .toList()
 
@@ -68,12 +68,17 @@ class LinkRepository(
         }
     }
 
-    internal fun enrollDiscovered(scope: String, hostId: String, pin: String, grant: String): HostRef {
+    internal fun enrollDiscovered(scope: String, hostId: String, pin: String, grant: String, platform: String = ""): HostRef {
         val key = PairedHost.keyFor(scope, hostId, true)
         return synchronized(lock(key)) {
             val identity = identity(scope, hostId, pin, true)
             val enrolled = enroll(identity, grant)
-            claim(enrolled, null)
+            val updated = if (platform.isNotBlank() && enrolled.platform != platform) {
+                enrolled.copy(platform = platform).also(::save)
+            } else {
+                enrolled
+            }
+            claim(updated, null)
         }
     }
 
@@ -81,7 +86,7 @@ class LinkRepository(
         val key = PairedHost.keyFor(scope, hostId, discovered)
         val previous = load(key)
         if (previous != null) {
-            require(previous.pinnedKey == pin) { "电脑身份已变化，请重新核对后移除旧配对。" }
+            require(previous.pinnedKey == pin) { "设备身份已变化，请重新核对后移除旧配对。" }
             return previous
         }
         return PairedHost.create(scope, hostId, pin, discovered).also(::save)
@@ -99,22 +104,33 @@ class LinkRepository(
             request(host, "link/enroll", obj("enrollmentToken" to str(grant), "device" to device))
         }
         require(result.text("serverUrl") == OriginPolicy.RELAY_ORIGIN && result.text("accountScope") == host.scope &&
-            result.text("hostDeviceId") == host.hostId) { "电脑注册结果与所选身份不匹配。" }
+            result.text("hostDeviceId") == host.hostId) { "设备注册结果与所选身份不匹配。" }
         return credentials(host, result).also(::save)
     }
 
     private fun claim(host: PairedHost, code: String?): HostRef {
         open(host).use { connection ->
             val claimed = connection.claim(code)
-            save(claimed)
-            connection.bootstrap()
-            return HostRef(claimed.key, claimed.name)
+            val capabilities = connection.bootstrap()
+            val resolvedPlatform = capabilities.platform?.takeIf { it.isNotBlank() } ?: claimed.platform
+            val merged = if (resolvedPlatform != claimed.platform ||
+                (capabilities.name.isNotBlank() && capabilities.name != claimed.name)
+            ) {
+                claimed.copy(
+                    name = capabilities.name.ifBlank { claimed.name },
+                    platform = resolvedPlatform,
+                )
+            } else {
+                claimed
+            }
+            save(merged)
+            return HostRef(merged.key, merged.name, merged.platform)
         }
     }
 
     fun connect(key: String): HostConnection = synchronized(lock(key)) {
-        val host = load(key) ?: throw IOException("电脑配对不存在。")
-        require(host.token.isNotEmpty()) { "请重新授权这台电脑。" }
+        val host = load(key) ?: throw IOException("设备配对不存在。")
+        require(host.token.isNotEmpty()) { "请重新授权这台设备。" }
         val authorized = authorized(host)
         active.remove(key)?.close()
         val connection = try {
@@ -133,7 +149,10 @@ class LinkRepository(
         val connection = open(host)
         try {
             val capabilities = connection.bootstrap()
-            if (capabilities.name != host.name) save(host.copy(name = capabilities.name))
+            val resolvedPlatform = capabilities.platform?.takeIf { it.isNotBlank() } ?: host.platform
+            if (capabilities.name != host.name || resolvedPlatform != host.platform) {
+                save(host.copy(name = capabilities.name, platform = resolvedPlatform))
+            }
             return connection
         } catch (error: Exception) {
             runCatching { connection.close() }
@@ -144,7 +163,7 @@ class LinkRepository(
     private fun authorized(host: PairedHost): PairedHost {
         val now = System.currentTimeMillis()
         if (host.access.isNotEmpty() && host.accessUntil > now + 30_000) return host
-        if (host.refresh.isEmpty() || host.refreshUntil <= now) throw IOException("电脑凭据已到期，请重新授权。")
+        if (host.refresh.isEmpty() || host.refreshUntil <= now) throw IOException("设备凭据已到期，请重新授权。")
         return credentials(host, request(host, "auth/refresh", obj("deviceId" to str(host.deviceId),
             "refreshToken" to str(host.refresh)))).also(::save)
     }
@@ -173,7 +192,7 @@ class LinkRepository(
                             bearer = authorized.access, delete = true)
                     }
                 } catch (error: Exception) {
-                    failure = IOException("部分电脑的远程会话撤销结果待确认。", error)
+                    failure = IOException("部分设备的远程会话撤销结果待确认。", error)
                 } finally {
                     save(host.cleared())
                     threadCache.clear(key)
@@ -246,7 +265,7 @@ class LinkRepository(
     }
 
     private class EnrollmentError(val status: Int, val serviceCode: String?) :
-        IOException(if (status == 410) "配对链接已过期，请在电脑上重新生成。" else "连接服务未接受请求（HTTP $status）。")
+        IOException(if (status == 410) "配对链接已过期，请在原设备上重新生成。" else "连接服务未接受请求（HTTP $status）。")
 
     companion object {
         private const val LEGACY_LOCAL_HOST_KEY = "host:local"

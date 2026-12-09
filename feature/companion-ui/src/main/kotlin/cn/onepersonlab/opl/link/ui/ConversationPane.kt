@@ -110,16 +110,32 @@ internal fun ConversationPane(
                 onForkAndSend = { choice -> model.send(attachments.toList(), choice, forkLockedThread = true) { attachments.clear() } },
             )
         } else if (thread?.readOnly == true) {
+            val canHandoffAvailable = model.harnesses.any {
+                it.id == "antigravity-cli" && it.online && it.writable && "startTurn" in it.capabilities
+            }
             Surface(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant,
                 shape = MaterialTheme.shapes.medium,
             ) {
-                Text(
-                    "此会话为只读监看。可点击顶部“接力继续”发起可写对话。",
-                    Modifier.padding(14.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
+                Row(
+                    Modifier.fillMaxWidth().padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        if (canHandoffAvailable) "此会话为只读监看。可一键接力到 Antigravity CLI 继续处理。"
+                        else "此会话当前为只读监看。",
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    if (canHandoffAvailable) {
+                        FilledTonalButton(
+                            onClick = model::handoff,
+                            enabled = model.canHandoffToAgyCli,
+                        ) { Text("接力继续") }
+                    }
+                }
             }
         }
     }
@@ -164,7 +180,7 @@ internal fun ConversationPane(
         AlertDialog(
             onDismissRequest = { archive = false },
             title = { Text(if (archived) "恢复会话" else "归档会话") },
-            text = { Text("此操作会直接更新电脑上的会话状态。") },
+            text = { Text("此操作会直接同步更新原设备上的会话状态。") },
             confirmButton = {
                 TextButton(
                     enabled = model.canArchiveActiveThread,
@@ -190,6 +206,7 @@ private fun ConversationHeader(
         Modifier.fillMaxWidth().widthIn(max = 900.dp).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        var menuExpanded by remember(thread?.canonicalThreadId) { mutableStateOf(false) }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -201,19 +218,34 @@ private fun ConversationHeader(
             if (model.loading) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
             TextButton(onClick = model::refresh, enabled = !model.busy) { Text("刷新") }
             if (thread != null && connection != null && harness != null) {
-                if (harness.supports(LinkInvokeMethod.renameThread, thread)) {
-                    TextButton(onClick = onRename, enabled = model.canWrite && !model.busy) { Text("重命名") }
-                }
-                if (harness.supports(LinkInvokeMethod.setArchived, thread)) {
-                    val archived = thread.archived || thread.snapshot["archived"]?.boolean == true
-                    TextButton(onClick = onArchive, enabled = model.canArchiveActiveThread) {
-                        Text(if (archived) "恢复" else "归档")
-                    }
-                }
+                val canRename = harness.supports(LinkInvokeMethod.renameThread, thread)
+                val canArchive = harness.supports(LinkInvokeMethod.setArchived, thread)
+                val archived = thread.archived || thread.snapshot["archived"]?.boolean == true
                 if (thread.readOnly && connection.capabilities.harnesses.any {
-                        it.id == "antigravity-cli" && "handoffFromReadOnly" in it.capabilities
+                        it.id == "antigravity-cli" && ("handoffFromReadOnly" in it.capabilities || "startTurn" in it.capabilities)
                     }) {
-                    TextButton(onClick = model::handoff, enabled = model.canWrite && !model.busy && !model.unknown) { Text("接力继续") }
+                    TextButton(onClick = model::handoff, enabled = model.canHandoffToAgyCli) { Text("接力继续") }
+                }
+                if (canRename || canArchive) {
+                    Box {
+                        TextButton(onClick = { menuExpanded = true }) { Text("更多") }
+                        DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                            if (canRename) {
+                                DropdownMenuItem(
+                                    text = { Text("重命名") },
+                                    enabled = model.canWrite && !model.busy,
+                                    onClick = { menuExpanded = false; onRename() },
+                                )
+                            }
+                            if (canArchive) {
+                                DropdownMenuItem(
+                                    text = { Text(if (archived) "恢复" else "归档") },
+                                    enabled = model.canArchiveActiveThread,
+                                    onClick = { menuExpanded = false; onArchive() },
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -225,7 +257,7 @@ private fun ConversationHeader(
         if (thread != null && harness != null) {
             val displayHarnessName = harness.executionDisplayName
             val label = when {
-                !harness.online -> "电脑暂时离线"
+                !harness.online -> "原设备暂时离线"
                 thread.readOnly -> "只读监看 · $displayHarnessName"
                 run -> "运行中 · $displayHarnessName"
                 else -> "已连接 · $displayHarnessName"
@@ -248,7 +280,7 @@ private fun ConversationHeader(
                     harness?.supports(LinkInvokeMethod.respondToServerRequest, thread) == true,
             ) { Text(label) }
             if (harness?.supports(LinkInvokeMethod.respondToServerRequest, thread) != true) {
-                Text("请在电脑端处理此请求。", style = MaterialTheme.typography.bodySmall,
+                Text("请在原设备端处理此请求。", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
@@ -280,7 +312,7 @@ private fun Composer(
                 shape = MaterialTheme.shapes.medium,
             ) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("该对话正在电脑或其他客户端打开", style = MaterialTheme.typography.titleSmall)
+                    Text("该对话正在原设备或其他客户端打开", style = MaterialTheme.typography.titleSmall)
                     Text(
                         "草稿与附件已安全保留。关闭另一端窗口后可重试发送，或分叉出新分支继续对话。",
                         style = MaterialTheme.typography.bodySmall,
@@ -317,7 +349,7 @@ private fun Composer(
                 onValueChange = model::editDraft,
                 modifier = Modifier.weight(1f),
                 enabled = !model.unknown,
-                label = { Text(if (model.target?.thread == null) "开始新任务" else "回复这台电脑的会话") },
+                label = { Text(if (model.target?.thread == null) "开始新任务" else "回复此设备的会话") },
                 minLines = 1,
                 maxLines = 5,
                 supportingText = if (model.unknown) ({ Text("结果未确认，编辑内容会保留") }) else null,
@@ -343,9 +375,9 @@ private fun UnknownResultBanner(enabled: Boolean, loading: Boolean, onRead: () -
     Surface(Modifier.fillMaxWidth().padding(12.dp), color = MaterialTheme.colorScheme.tertiaryContainer, shape = MaterialTheme.shapes.medium) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("操作结果尚未确认", style = MaterialTheme.typography.titleMedium)
-            Text("为避免重复发送，OPL Link 暂停写入。请连接后重新读取电脑状态。")
+            Text("为避免重复发送，OPL Link 暂停写入。请连接后重新读取设备状态。")
             Button(onClick = onRead, enabled = !enabled && !loading, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(if (loading) "正在读取电脑状态…" else "从电脑刷新状态")
+                Text(if (loading) "正在读取设备状态…" else "从设备刷新状态")
             }
             if (enabled) {
                 OutlinedButton(onClick = onConfirm, modifier = Modifier.heightIn(min = 48.dp)) { Text("已核对，清除提示") }
@@ -358,7 +390,7 @@ private fun UnknownResultBanner(enabled: Boolean, loading: Boolean, onRead: () -
 private fun LoadingConversation() {
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         CircularProgressIndicator()
-        Text("正在读取电脑的会话…")
+        Text("正在读取设备会话…")
     }
 }
 
@@ -387,8 +419,8 @@ private fun EmptySelection(hostTitle: String?, isSignedIn: Boolean, modifier: Mo
                 Text(
                     when {
                         hostTitle != null -> "可从左侧会话列表打开历史任务，或点击「新对话」直接选择 Codex 或 Antigravity 模型发起任务。"
-                        isSignedIn -> "已登录 OPL Gateway。请在左侧设备栏选择你的电脑或 Android 平板，或点击右上角「账号」管理配对设备。"
-                        else -> "点击右上角「登录 OPL」后，即可通过端到端加密通道连接你的电脑或 Android 平板上的 One Person Lab。"
+                        isSignedIn -> "已登录 OPL Cloud。请在左侧设备栏选择你的桌面设备或 Android 平板，或点击右上角「账号」管理配对设备。"
+                        else -> "点击右上角「登录 OPL Cloud」后，即可通过端到端加密通道连接你的桌面设备或 Android 平板上的 One Person Lab。"
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -420,7 +452,7 @@ private fun EmptyConversation(hostTitle: String?, target: Target, harness: Harne
                 Text(scopeLabel, style = MaterialTheme.typography.titleMedium)
                 Text(
                     if (writable) "在下方选择模型（如 Codex 或 Antigravity Gemini）并输入任务目标即可开始。"
-                    else "此 Harness 当前只提供只读监看能力。",
+                    else "此工具当前只提供只读监看能力。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

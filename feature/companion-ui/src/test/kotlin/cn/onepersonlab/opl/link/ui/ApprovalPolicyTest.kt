@@ -67,7 +67,7 @@ class ApprovalPolicyTest {
         val request = fileRequest(JsonValue.Number(11), "codex", "thread-a", "turn-1", "item-1")
 
         val largePresentation = evaluateApprovalPresentation(largeThread, request)
-        assertTrue(largePresentation.canAccept)
+        assertFalse(largePresentation.canAccept)
         assertTrue(largePresentation.showLargeOrIncompleteBanner)
         assertFalse(largePresentation.showDesktopReviewOnlyNotice)
         assertEquals(listOf("src/Large.kt" to largeDiff), largePresentation.changes)
@@ -81,7 +81,7 @@ class ApprovalPolicyTest {
             itemTruncated = true,
         )
         val truncatedPresentation = evaluateApprovalPresentation(truncatedThread, request)
-        assertTrue(truncatedPresentation.canAccept)
+        assertFalse(truncatedPresentation.canAccept)
         assertTrue(truncatedPresentation.showLargeOrIncompleteBanner)
         assertEquals(listOf("src/Small.kt" to "+line"), truncatedPresentation.changes)
 

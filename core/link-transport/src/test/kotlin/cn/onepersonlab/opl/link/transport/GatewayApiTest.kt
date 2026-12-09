@@ -59,7 +59,7 @@ class GatewayApiTest {
                 }
                 "link.medopl.com" -> {
                     assertEquals("Bearer $relayGrant", request.header("Authorization"))
-                    200 to """{"accountScope":"$scope","items":[{"deviceId":"$id","identityKey":"$pin","name":"Test Host","online":true}]}"""
+                    200 to """{"accountScope":"$scope","items":[{"deviceId":"$id","identityKey":"$pin","name":"Test Host","platform":"android","online":true}]}"""
                 }
                 else -> error("Unexpected origin")
             }
@@ -70,7 +70,7 @@ class GatewayApiTest {
         val (accountScope, hosts) = client.directory(checkNotNull(client.grant(profile.id, accessToken)))
         assertEquals("42", profile.id)
         assertEquals(scope, accountScope)
-        assertEquals(GatewayHost(scope, id, "Test Host", true, pin), hosts.single())
+        assertEquals(GatewayHost(scope, id, "Test Host", true, pin, "android"), hosts.single())
         assertEquals(listOf("/api/v1/auth/login", "/api/v1/auth/login/2fa", "/api/v1/auth/me",
             "/api/v2/client/service-grant", "/api/v1/link/account/hosts"), routes)
     }

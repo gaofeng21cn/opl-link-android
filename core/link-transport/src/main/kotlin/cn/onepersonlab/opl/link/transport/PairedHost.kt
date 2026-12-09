@@ -1,5 +1,6 @@
 package cn.onepersonlab.opl.link.transport
 
+import cn.onepersonlab.opl.link.protocol.HostPlatformInfo
 import cn.onepersonlab.opl.link.protocol.JsonValue
 import cn.onepersonlab.opl.link.protocol.NoiseIkChannel
 import cn.onepersonlab.opl.link.protocol.OriginPolicy
@@ -8,7 +9,9 @@ import cn.onepersonlab.opl.link.protocol.credentialScopeKey
 import java.net.URI
 import java.util.UUID
 
-data class HostRef(val key: String, val name: String)
+data class HostRef(val key: String, val name: String, val platform: String = "") {
+    val platformInfo: HostPlatformInfo get() = HostPlatformInfo.resolve(platform, name)
+}
 
 internal data class PairedHost(
     val scope: String,
@@ -24,6 +27,7 @@ internal data class PairedHost(
     val name: String = "",
     val ownerId: String = "",
     val discovered: Boolean = false,
+    val platform: String = "",
 ) {
     override fun toString() = "PairedHost([redacted])"
 
@@ -33,10 +37,11 @@ internal data class PairedHost(
         "scope" to str(scope), "hostId" to str(hostId), "pinnedKey" to str(pinnedKey),
         "deviceId" to str(deviceId), "privateKey" to str(privateKey), "access" to str(access),
         "refresh" to str(refresh), "accessUntil" to num(accessUntil), "refreshUntil" to num(refreshUntil),
-        "token" to str(token), "name" to str(name), "ownerId" to str(ownerId), "discovered" to JsonValue.Bool(discovered),
+        "token" to str(token), "name" to str(name), "ownerId" to str(ownerId),
+        "discovered" to JsonValue.Bool(discovered), "platform" to str(platform),
     )
 
-    fun cleared() = copy(access = "", refresh = "", accessUntil = 0, refreshUntil = 0, token = "", ownerId = "", name = "")
+    fun cleared() = copy(access = "", refresh = "", accessUntil = 0, refreshUntil = 0, token = "", ownerId = "", name = "", platform = "")
 
     companion object {
         fun keyFor(scope: String, hostId: String, discovered: Boolean): String {
@@ -53,7 +58,9 @@ internal data class PairedHost(
         fun decode(value: JsonValue) = PairedHost(
             value.text("scope"), value.text("hostId"), value.text("pinnedKey"), value.text("deviceId"), value.text("privateKey"),
             value.text("access"), value.text("refresh"), RemoteWire.integer(value["accessUntil"]), RemoteWire.integer(value["refreshUntil"]),
-            value.text("token"), value.text("name"), value.text("ownerId"), value["discovered"] == JsonValue.Bool(true),
+            value.text("token"), value.text("name"), value.text("ownerId"),
+            value["discovered"] == JsonValue.Bool(true),
+            value["platform"]?.string?.trim().orEmpty(),
         )
     }
 }

@@ -299,6 +299,9 @@ class LinkWireTest {
 
         assertFalse(decoded.legacyStudio)
         assertEquals("Galaxy Tab S10", decoded.name)
+        assertEquals("android", decoded.platform)
+        assertEquals(HostPlatformKind.ANDROID, decoded.platformInfo.kind)
+        assertEquals("Android 平板", decoded.platformInfo.displayLabel)
         assertEquals(2, decoded.harnesses.size)
 
         val codex = decoded.harnesses.single { it.id == "codex" }

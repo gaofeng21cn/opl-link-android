@@ -26,6 +26,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import cn.onepersonlab.opl.link.protocol.HostPlatformInfo
 import cn.onepersonlab.opl.link.protocol.PairingLink
 import cn.onepersonlab.opl.link.protocol.RemoteWire
 import cn.onepersonlab.opl.link.transport.*
@@ -138,7 +139,7 @@ internal fun ConnectionSheet(
             link = ""
             feedback = null
         } catch (_: IllegalArgumentException) {
-            feedback = "配对链接无效或已过期，请在电脑上重新生成。"
+            feedback = "配对链接无效或已过期，请在原设备上重新生成。"
         }
     }
 
@@ -162,7 +163,7 @@ internal fun ConnectionSheet(
         }
     }
 
-    fun discover(silentEmpty: Boolean = false) = launchWork("未能读取云端电脑目录，可使用下方二维码或配对链接。") {
+    fun discover(silentEmpty: Boolean = false) = launchWork("未能读取云端设备目录，可使用下方二维码或配对链接。") {
         val loadedHosts = withContext(Dispatchers.IO) { account.hosts() }
         hosts = loadedHosts
         val summary = withContext(Dispatchers.IO) { runCatching { account.refreshAccountSummary() }.getOrNull() }
@@ -298,7 +299,7 @@ internal fun ConnectionSheet(
                 .padding(start = 24.dp, end = 24.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Text("OPL 账号与设备", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+            Text("OPL Cloud 账号与设备", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
             if (busy || !restored) LinearProgressIndicator(Modifier.fillMaxWidth())
             feedback?.let {
                 Surface(
@@ -312,13 +313,13 @@ internal fun ConnectionSheet(
 
             if (candidate != null) {
                 val current = candidate!!
-                Text("核对电脑身份", style = MaterialTheme.typography.titleMedium)
-                Text("请核对电脑上配对二维码旁的指纹。")
+                Text("核对设备身份", style = MaterialTheme.typography.titleMedium)
+                Text("请核对原设备上配对二维码旁的指纹。")
                 Text(current.fingerprint, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.headlineSmall)
                 Button(
                     enabled = !busy,
                     onClick = {
-                        launchWork("配对未完成。请检查电脑上的配对状态，必要时生成新的二维码。") {
+                        launchWork("配对未完成。请检查原设备上的配对状态，必要时生成新的二维码。") {
                             val host = withContext(Dispatchers.IO) { repo.pair(current.link) }
                             candidate = null
                             onConnected(host)
@@ -332,9 +333,9 @@ internal fun ConnectionSheet(
             if (restored && !showPair) {
                 val signedIn = profile
                 if (signedIn == null) {
-                    Text(if (verifying) "双重验证" else "登录 OPL Gateway 账号", style = MaterialTheme.typography.titleMedium)
+                    Text(if (verifying) "双重验证" else "登录 OPL Cloud 账号", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "登录后可查看账户余额与今日用量，并自动发现账号下在线的 Mac、Linux 或平板 One Person Lab 设备。",
+                        "登录后可查看账户余额与今日用量，并自动发现账号下在线的 Mac、Linux、Windows 或 Android 平板设备。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -357,7 +358,7 @@ internal fun ConnectionSheet(
                             verifying = false
                             verificationCode = ""
                             scope.launch(Dispatchers.IO) { account.cancelVerification() }
-                        }) { Text("返回登录") }
+                        }) { Text("返回重填账号") }
                     } else {
                         OutlinedTextField(email, { email = it }, Modifier.fillMaxWidth(), enabled = !busy, singleLine = true,
                             label = { Text("邮箱") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
@@ -426,13 +427,27 @@ internal fun ConnectionSheet(
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Row(
+                                    Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    HostDeviceGlyph(
+                                        platform = host.platform,
+                                        hostName = host.name,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
                                     Column(Modifier.weight(1f)) {
+                                        val platformLabel = HostPlatformInfo.resolve(host.platform, host.name).displayLabel
                                         Text(host.name, style = MaterialTheme.typography.bodyLarge)
-                                        Text(if (host.online) "远程在线 · 可连接" else "离线", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(
+                                            "$platformLabel · " + if (host.online) "远程在线 · 可连接" else "离线",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
                                     }
                                     FilledTonalButton(enabled = !busy && host.online, onClick = {
-                                        launchWork("未能连接这台电脑，请刷新目录并检查远程访问设置。") {
+                                        launchWork("未能连接这台设备，请刷新目录并检查远程访问设置。") {
                                             onConnected(withContext(Dispatchers.IO) { account.enroll(host) })
                                         }
                                     }) { Text("连接") }
@@ -445,12 +460,12 @@ internal fun ConnectionSheet(
 
             if (!showPair) {
                 OutlinedButton(enabled = !busy, onClick = { showPair = true; password = ""; verificationCode = ""; feedback = null }) {
-                    Text("使用二维码或配对链接连接其他电脑")
+                    Text("使用二维码或配对链接连接其他设备")
                 }
             } else {
                 Text("使用配对码", style = MaterialTheme.typography.titleMedium)
-                Text("在 OPL Fleet Bridge、OPL App 或本机远程配对弹窗生成配对码，两分钟内有效。")
-                OutlinedButton(enabled = !busy, onClick = ::scanPair) { Text("拍摄电脑二维码") }
+                Text("在 Mac / Linux 的 OPL Fleet Bridge，或桌面 / 平板端「One Person Lab」跨设备远控弹窗生成配对码，两分钟内有效。")
+                OutlinedButton(enabled = !busy, onClick = ::scanPair) { Text("拍摄设备二维码") }
                 OutlinedButton(enabled = !busy, onClick = { selectPicture.launch(arrayOf("image/*")) }) {
                     Text("从相册选择二维码")
                 }
@@ -458,7 +473,7 @@ internal fun ConnectionSheet(
                     singleLine = true, label = { Text("粘贴配对链接") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     visualTransformation = PasswordVisualTransformation())
-                Button(enabled = !busy && link.isNotBlank(), onClick = { acceptInput(link) }) { Text("查看电脑指纹") }
+                Button(enabled = !busy && link.isNotBlank(), onClick = { acceptInput(link) }) { Text("查看设备指纹") }
                 TextButton(enabled = !busy, onClick = { showPair = false; link = ""; feedback = null }) { Text("返回账号与设备") }
             }
 
@@ -533,7 +548,7 @@ private fun GatewayAccountCard(
                 QuotaStatTile(
                     title = "账户余额",
                     primary = formatQuotaAmount(profile.balance, profile.currency),
-                    secondary = "OPL Gateway",
+                    secondary = "OPL Cloud",
                     modifier = Modifier.weight(1f),
                 )
                 QuotaStatTile(
