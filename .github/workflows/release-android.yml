@@ -32,6 +32,8 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -93,23 +95,48 @@ jobs:
             app/build/outputs/apk/base/release/app-base-release.apk
             app/build/outputs/apk/SHA256SUMS.txt
           if-no-files-found: warn
+      - name: Checkout OPL release note writer
+        if: ${{ inputs.publish_release }}
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.OPL_FAMILY_OWNER || github.repository_owner }}/opl-release
+          ref: v1
+          path: .opl-release-toolchain
+          persist-credentials: false
       - name: Publish GitHub Release (optional)
         if: ${{ inputs.publish_release }}
         env:
           GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          OPL_RELEASE_NOTES_CODEX_API_KEY: ${{ secrets.OPL_RELEASE_NOTES_CODEX_API_KEY }}
           TAG: v${{ inputs.version }}
           IS_PRERELEASE: ${{ inputs.prerelease }}
         run: |
           set -euo pipefail
+          TAG="v${TAG#v}"
           apk="app/build/outputs/apk/base/release/app-base-release.apk"
           sums="app/build/outputs/apk/SHA256SUMS.txt"
           [ -f "$apk" ] || { echo "Signed Release APK missing; configure signing secrets first." >&2; exit 1; }
+          notes_file="$RUNNER_TEMP/release-notes.md"
+          node ./scripts/android/generate-release-notes.mjs \
+            --tag "$TAG" \
+            --base-apk "$apk" \
+            --output "$notes_file"
+          rm -rf .opl-release-toolchain
           flags=()
           if [ "$IS_PRERELEASE" = "true" ]; then
             flags+=(--prerelease)
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$apk" "$sums" --clobber
+            existing_body="$(gh release view "$TAG" --json body --jq '.body // ""')"
+            if [[ "$existing_body" != *"## 更新亮点"* ]]; then
+              gh release edit "$TAG" --title "OPL Link Android ${TAG}" --notes-file "$notes_file"
+            fi
           else
-            gh release create "$TAG" "$apk" "$sums" --title "OPL Link Android v${{ inputs.version }}" --notes "OPL Link Android v${{ inputs.version }}" "${flags[@]}"
+            gh release create "$TAG" "$apk" "$sums" \
+              --target "$GITHUB_SHA" \
+              --title "OPL Link Android ${TAG}" \
+              --notes-file "$notes_file" \
+              "${flags[@]}"
           fi
