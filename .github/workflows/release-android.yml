@@ -83,7 +83,7 @@ jobs:
               grep -rq "Lorg/jni_zero/JniZero;" <("$DEXDUMP" -l plain "$TMP_APK"/classes*.dex) || { echo "Missing JniZero in release DEX" >&2; exit 1; }
               rm -rf "$TMP_APK"
             fi
-            (cd app/build/outputs/apk/base/release && sha256sum app-base-release.apk > ../../../SHA256SUMS.txt)
+            (cd app/build/outputs/apk/base/release && sha256sum app-base-release.apk > ../../SHA256SUMS.txt)
           else
             echo "Release signing secrets not configured; skipping signed Release APK step."
           fi
