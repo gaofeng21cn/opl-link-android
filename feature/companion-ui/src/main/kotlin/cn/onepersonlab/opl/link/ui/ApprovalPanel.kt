@@ -56,7 +56,7 @@ internal fun approvalPayload(request: JsonValue, harnessId: String, result: Json
     val id = request["id"] ?: throw IllegalArgumentException("缺少审批请求 ID")
     require(id is JsonValue.StringValue || id is JsonValue.Number) { "审批请求 ID 类型无效" }
     require(request["harnessId"]?.string == null || request["harnessId"]?.string == harnessId) {
-        "请求所属 Harness 已变化"
+        "请求所属工具已变化"
     }
     return JsonValue.Object(buildMap {
         put("id", id)
@@ -101,14 +101,14 @@ internal fun ApprovalPanel(
                     evaluateApprovalPresentation(thread, request, params)
                 }
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(if (belongsToThread && presentation.isApproval) "操作审批" else "请在电脑上处理", style = MaterialTheme.typography.headlineSmall)
+                    Text(if (belongsToThread && presentation.isApproval) "操作审批" else "请在原设备上处理", style = MaterialTheme.typography.headlineSmall)
                     params["reason"]?.string?.let { Text(it) }
                     params["cwd"]?.string?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                     if (!presentation.command.isNullOrEmpty()) ScopeText(presentation.command)
                     if (presentation.showLargeOrIncompleteBanner) {
                         Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.small) {
                             Text(
-                                "部分变更内容过长或尚未完整取回，你仍可直接允许本次操作或回电脑查看。",
+                                "部分变更内容过长或尚未完整取回，为确保安全暂不支持移动端直接允许，请到原设备查看或拒绝本次操作。",
                                 modifier = Modifier.fillMaxWidth().padding(12.dp),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -119,15 +119,15 @@ internal fun ApprovalPanel(
                         Text(change.first, style = MaterialTheme.typography.titleSmall)
                         if (change.second.isNotEmpty()) ScopeText(change.second)
                     }
-                    if (presentation.showDesktopReviewOnlyNotice) Text("请到电脑查看这次操作的完整内容。")
-                    if (belongsToThread && !writable) Text("当前连接或会话不支持从手机处理，请到电脑查看。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (presentation.showDesktopReviewOnlyNotice) Text("请到原设备查看这次操作的完整内容。")
+                    if (belongsToThread && !writable) Text("当前连接或会话不支持从移动端处理，请到原设备查看。", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (presentation.isApproval && belongsToThread) {
                     if (presentation.canAccept) {
-                        Button(onClick = { respond(decision("accept")) }, enabled = writable, modifier = Modifier.fillMaxWidth()) { Text("允许本次") }
+                        Button(onClick = { respond(decision("accept")) }, enabled = writable, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("允许本次") }
                     }
                     if (decisionOffered(params, "decline")) {
-                        OutlinedButton(onClick = { respond(decision("decline")) }, enabled = writable, modifier = Modifier.fillMaxWidth()) { Text("拒绝本次") }
+                        OutlinedButton(onClick = { respond(decision("decline")) }, enabled = writable, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("拒绝本次") }
                     }
                 }
             }
@@ -174,7 +174,7 @@ internal fun evaluateApprovalPresentation(
     val acceptOffered = decisionOffered(params, "accept")
     val canAccept = belongsToThread && !extraPermissions && acceptOffered && when (method) {
         commandApproval -> !command.isNullOrBlank()
-        fileApproval -> true
+        fileApproval -> filePreview.complete
         else -> false
     }
     val showLargeOrIncompleteBanner = belongsToThread && !extraPermissions && method == fileApproval && !filePreview.complete
@@ -242,7 +242,7 @@ private fun JsonValue?.listValues(): List<JsonValue> = (this as? JsonValue.Array
 private fun ColumnScope.Questions(questions: List<JsonValue>, enabled: Boolean, submit: (JsonValue.Object) -> Unit) {
     val ids = questions.map { it["id"]?.string }
     if (ids.isEmpty() || ids.any { it.isNullOrBlank() } || ids.toSet().size != ids.size) {
-        Text("问题内容尚未同步，请在电脑上查看。", Modifier.weight(1f))
+        Text("问题内容尚未同步，请在原设备上查看。", Modifier.weight(1f))
         return
     }
     var page by rememberSaveable { mutableIntStateOf(0) }
@@ -259,18 +259,25 @@ private fun ColumnScope.Questions(questions: List<JsonValue>, enabled: Boolean, 
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (questions.size > 1) Text("问题 ${currentPage + 1} / ${questions.size}", style = MaterialTheme.typography.labelMedium)
         Text(current["question"]?.string ?: current["header"]?.string ?: "需要你的意见", style = MaterialTheme.typography.headlineSmall)
+        val multiSelect = current["isMultiSelect"]?.boolean == true
         current["options"].listValues().forEach { option ->
             val label = option["label"]?.string ?: return@forEach
             val values = selected[id].orEmpty()
             val checked = label in values
             Row(Modifier.fillMaxWidth().selectable(
-                selected = checked, enabled = enabled, role = Role.RadioButton,
+                selected = checked,
+                enabled = enabled,
+                role = if (multiSelect) Role.Checkbox else Role.RadioButton,
                 onClick = {
-                    selected[id] = listOf(label)
+                    if (multiSelect) {
+                        selected[id] = if (checked) values - label else values + label
+                    } else {
+                        selected[id] = listOf(label)
+                    }
                     custom.remove(id)
                 },
             ).heightIn(min = 48.dp).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                RadioButton(checked, onClick = null)
+                if (multiSelect) Checkbox(checked, onCheckedChange = null) else RadioButton(checked, onClick = null)
                 Column(Modifier.padding(start = 12.dp)) {
                     Text(label, style = MaterialTheme.typography.titleSmall)
                     option["description"]?.string?.let { Text(it, style = MaterialTheme.typography.bodySmall) }

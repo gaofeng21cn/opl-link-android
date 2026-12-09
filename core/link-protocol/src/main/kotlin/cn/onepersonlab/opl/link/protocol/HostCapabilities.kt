@@ -14,7 +14,7 @@ data class Harness(
     val executionDisplayName: String get() = executionDisplayName(id, kind, name)
     val supportsModels: Boolean get() = "readCodexModels" in capabilities
     val modelBehaviorDescription: String
-        get() = if (supportsModels) "支持指定模型与思考深度" else "沿用当前电脑上的默认模型配置"
+        get() = if (supportsModels) "支持指定模型与思考深度" else "沿用当前设备上的默认模型配置"
 
     fun supports(method: LinkInvokeMethod, thread: CanonicalThread? = null): Boolean =
         online && method.name in capabilities && (thread == null || thread.harnessId == id) &&
@@ -41,7 +41,7 @@ data class Harness(
                 "codex" -> "Codex"
                 "claude" -> "Claude Code"
                 "antigravity" -> "Antigravity"
-                "dsh" -> "DeepSeek Harness"
+                "dsh" -> "协作工作台"
                 "opencode" -> "OpenCode"
                 "cursor" -> "Cursor"
                 "copilot" -> "Copilot CLI"
@@ -69,14 +69,72 @@ data class Harness(
     }
 }
 
-data class HostCapabilities(val name: String, val harnesses: List<Harness>, val legacyStudio: Boolean) {
+enum class HostPlatformKind(
+    val displayLabel: String,
+    val emptyDirectoryLabel: String,
+    val statusSubject: String,
+) {
+    MAC("Mac", "Mac", "Mac"),
+    WINDOWS("Windows", "Windows", "Windows"),
+    LINUX("Linux", "Linux", "Linux"),
+    ANDROID("Android 平板", "Android 平板", "Android 平板"),
+    CLOUD("云端工作空间", "云端工作空间", "云端工作空间"),
+    DEVICE("设备", "设备", "设备");
+}
+
+data class HostPlatformInfo(
+    val kind: HostPlatformKind,
+    val displayLabel: String,
+) {
+    companion object {
+        private val MAC_WORD = Regex("""\bmac\b""")
+        private val PAD_WORD = Regex("""\bpad\b""")
+        private val WIN_WORD = Regex("""\bwin(32|64)?\b""")
+
+        fun resolve(platform: String?, fallbackName: String? = null): HostPlatformInfo {
+            val normalized = platform?.trim()?.lowercase().orEmpty()
+            val kind = when {
+                normalized in setOf("darwin", "macos", "mac", "osx") -> HostPlatformKind.MAC
+                normalized in setOf("win32", "windows", "win") -> HostPlatformKind.WINDOWS
+                normalized in setOf("linux", "ubuntu", "debian") -> HostPlatformKind.LINUX
+                normalized == "android" -> HostPlatformKind.ANDROID
+                normalized == "cloud" -> HostPlatformKind.CLOUD
+                else -> {
+                    val hint = fallbackName?.trim()?.lowercase().orEmpty()
+                    when {
+                        "macbook" in hint || "imac" in hint || "mac mini" in hint ||
+                            "mac studio" in hint || "mac pro" in hint || MAC_WORD.containsMatchIn(hint) -> HostPlatformKind.MAC
+                        "galaxy tab" in hint || "tablet" in hint || "android" in hint ||
+                            "平板" in hint || PAD_WORD.containsMatchIn(hint) -> HostPlatformKind.ANDROID
+                        "windows" in hint || WIN_WORD.containsMatchIn(hint) -> HostPlatformKind.WINDOWS
+                        "linux" in hint || "ubuntu" in hint || "debian" in hint -> HostPlatformKind.LINUX
+                        "cloud" in hint || "云端" in hint -> HostPlatformKind.CLOUD
+                        else -> HostPlatformKind.DEVICE
+                    }
+                }
+            }
+            return HostPlatformInfo(kind = kind, displayLabel = kind.displayLabel)
+        }
+    }
+}
+
+data class HostCapabilities(
+    val name: String,
+    val harnesses: List<Harness>,
+    val legacyStudio: Boolean,
+    val platform: String? = null,
+) {
+    val platformInfo: HostPlatformInfo get() = HostPlatformInfo.resolve(platform, name)
+
     companion object {
         fun decode(value: JsonValue): HostCapabilities {
             wireCheck(value["schema"]?.string == LinkInvokeRequest.SCHEMA)
-            val name = value["host"]?.get("name")?.string ?: "电脑"
+            val host = value["host"]
+            val name = host?.get("name")?.string ?: "设备"
+            val platform = host?.get("platform")?.string?.trim()?.takeIf { it.isNotEmpty() }
             val features = strings(value["capabilities"])
             val descriptors = value["harnesses"] ?: return HostCapabilities(
-                name, listOf(Harness("codex", "Codex", true, true, features, kind = "codex")), true,
+                name, listOf(Harness("codex", "Codex", true, true, features, kind = "codex")), true, platform,
             )
             val rows = (descriptors as? JsonValue.Array)?.values ?: throw WireException("Invalid harness directory")
             val harnesses = rows.map { row ->
@@ -100,7 +158,7 @@ data class HostCapabilities(val name: String, val harnesses: List<Harness>, val 
                 )
             }
             wireCheck(harnesses.distinctBy(Harness::id).size == harnesses.size)
-            return HostCapabilities(name, harnesses, false)
+            return HostCapabilities(name, harnesses, false, platform)
         }
 
         private fun strings(value: JsonValue?): Set<String> =

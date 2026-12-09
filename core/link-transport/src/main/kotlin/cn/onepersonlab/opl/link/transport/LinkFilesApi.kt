@@ -12,7 +12,7 @@ import java.util.UUID
 class LinkAttachment(val name: String, val mimeType: String, val bytes: ByteArray)
 
 private fun LinkResponse.receipt(): JsonValue {
-    if (status !in 200..299) throw IOException("电脑拒绝了文件传输（HTTP $status）")
+    if (status !in 200..299) throw IOException("设备拒绝了文件传输（HTTP $status）")
     return RemoteWire.decode(body, 64 * 1024)
 }
 
@@ -72,6 +72,15 @@ private const val EXPORTED_FILE_RETENTION_MILLIS = 24 * 60 * 60 * 1000L
 data class LinkWorkspaceEntry(val name: String, val path: String, val directory: Boolean)
 data class LinkWorkspaceListing(val entries: List<LinkWorkspaceEntry>, val truncated: Boolean)
 data class LinkWorkspacePreview(val text: String?, val truncated: Boolean)
+data class LinkWorkspaceGitFile(val path: String, val status: String, val deleted: Boolean)
+data class LinkWorkspaceGitStatus(
+    val available: Boolean,
+    val reason: String? = null,
+    val branch: String = "",
+    val files: List<LinkWorkspaceGitFile> = emptyList(),
+    val unstagedDiff: String = "",
+    val stagedDiff: String = "",
+)
 
 private fun HostConnection.workspacePayload(thread: CanonicalThread, relativePath: String) = obj(
     "harnessId" to thread.harnessId.takeUnless { capabilities.legacyStudio }?.let(::str),
@@ -106,6 +115,29 @@ fun HostConnection.previewWorkspace(thread: CanonicalThread, path: String): Link
     val binary = result["binary"]?.boolean == true || result["encoding"]?.string == "binary"
     val text = if (binary) null else result.text("content")
     return LinkWorkspacePreview(text, result["truncated"]?.boolean == true)
+}
+
+fun HostConnection.readWorkspaceGit(thread: CanonicalThread): LinkWorkspaceGitStatus {
+    val result = invoke(LinkInvokeMethod.readThreadWorkspaceGit, workspacePayload(thread, ""))
+    val available = result["status"]?.string != "unavailable"
+    val reason = result["reason"]?.string?.takeIf { it.isNotBlank() }
+    if (!available) return LinkWorkspaceGitStatus(available = false, reason = reason)
+    val branch = result["branch"]?.string?.takeIf { it.isNotBlank() } ?: "HEAD"
+    val files = (result["files"] as? JsonValue.Array)?.values.orEmpty().mapNotNull { row ->
+        val path = row["path"]?.string?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+        val index = row["index"]?.string.orEmpty()
+        val workingTree = row["workingTree"]?.string.orEmpty()
+        val code = (index + workingTree).trim().ifEmpty { "M" }
+        LinkWorkspaceGitFile(path = path, status = code, deleted = index == "D" || workingTree == "D")
+    }
+    return LinkWorkspaceGitStatus(
+        available = true,
+        reason = reason,
+        branch = branch,
+        files = files,
+        unstagedDiff = result["unstagedDiff"]?.string.orEmpty(),
+        stagedDiff = result["stagedDiff"]?.string.orEmpty(),
+    )
 }
 
 fun HostConnection.downloadWorkspace(thread: CanonicalThread, path: String, directory: File): File {

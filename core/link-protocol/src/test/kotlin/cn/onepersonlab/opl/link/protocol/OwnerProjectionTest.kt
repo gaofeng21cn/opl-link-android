@@ -211,7 +211,7 @@ class OwnerProjectionTest {
         assertEquals(listOf(ProjectIdentity.Workspace("/p1"), ProjectIdentity.Temporary), groupedKeys)
 
         assertEquals("Claude Code", Harness.canonicalDisplayName("claude"))
-        assertEquals("DeepSeek Harness", Harness.canonicalDisplayName("dsh"))
+        assertEquals("协作工作台", Harness.canonicalDisplayName("dsh"))
         assertEquals("Antigravity", Harness.canonicalDisplayName("antigravity-cli"))
         assertEquals("Antigravity CLI", Harness.executionDisplayName("antigravity-cli"))
         assertEquals("Antigravity 桌面版", Harness.executionDisplayName("antigravity-desktop"))

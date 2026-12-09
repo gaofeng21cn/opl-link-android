@@ -37,6 +37,7 @@ data class GatewayUsageSummary(
 
 data class GatewayHost(
     val scope: String, val hostId: String, val name: String, val online: Boolean, val pinnedKey: String,
+    val platform: String? = null,
 )
 
 sealed interface GatewayLoginResult {
@@ -118,15 +119,16 @@ internal class GatewayApi(client: OkHttpClient) {
         val scope = directory.text("accountScope")
         require(RemoteWire.decodeBase64Url(scope).size == 32)
         val seen = mutableSetOf<String>()
-        val entries = directory["items"]?.items() ?: throw WireException("缺少电脑目录。")
+        val entries = directory["items"]?.items() ?: throw WireException("缺少设备目录。")
         return scope to entries.map { entry ->
             val id = entry.text("deviceId")
             val name = entry.text("name")
             val key = entry.text("identityKey")
             require(UUID.fromString(id).toString().equals(id, ignoreCase = true) && seen.add(id.lowercase()))
             require(name.isNotBlank() && name.toByteArray().size <= 320 && RemoteWire.decodeBase64Url(key).size == 32)
-            val online = entry["online"]?.boolean ?: throw WireException("缺少电脑连接状态。")
-            GatewayHost(scope, id, name, online, key)
+            val online = entry["online"]?.boolean ?: throw WireException("缺少设备连接状态。")
+            val platform = entry["platform"]?.string?.trim()?.takeIf { it.isNotEmpty() }
+            GatewayHost(scope, id, name, online, key, platform)
         }
     }
 

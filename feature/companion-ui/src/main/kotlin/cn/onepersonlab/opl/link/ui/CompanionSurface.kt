@@ -23,6 +23,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -30,6 +32,8 @@ import androidx.window.core.layout.WindowWidthSizeClass
 import cn.onepersonlab.opl.link.protocol.CanonicalDirectory
 import cn.onepersonlab.opl.link.protocol.CanonicalThread
 import cn.onepersonlab.opl.link.protocol.Harness
+import cn.onepersonlab.opl.link.protocol.HostPlatformInfo
+import cn.onepersonlab.opl.link.protocol.HostPlatformKind
 import cn.onepersonlab.opl.link.protocol.LinkInvokeMethod
 import cn.onepersonlab.opl.link.protocol.ProjectIdentity
 import cn.onepersonlab.opl.link.protocol.RemoteTransportEvidence
@@ -46,15 +50,38 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
-private val CanvasLight = androidx.compose.ui.graphics.Color(0xFFF3F5FA)
-private val CanvasDark = androidx.compose.ui.graphics.Color(0xFF1C2028)
-private val SurfaceDark = androidx.compose.ui.graphics.Color(0xFF272C36)
-private val AccentLight = androidx.compose.ui.graphics.Color(0xFF4C65AD)
-private val AccentDark = androidx.compose.ui.graphics.Color(0xFFA2BAF2)
-private val AmberLight = androidx.compose.ui.graphics.Color(0xFF946013)
-private val AmberDark = androidx.compose.ui.graphics.Color(0xFFE7B768)
+private val CanvasLight = androidx.compose.ui.graphics.Color(0xFFF6F7F9)
+private val SurfaceVariantLight = androidx.compose.ui.graphics.Color(0xFFF0F0F0)
+private val UserBubbleLight = androidx.compose.ui.graphics.Color(0xFFEAF5FC)
+private val BorderLight = androidx.compose.ui.graphics.Color(0xFFD4D4D4)
+private val BorderSubtleLight = androidx.compose.ui.graphics.Color(0xFFE5E5E5)
+private val InkLight = androidx.compose.ui.graphics.Color(0xFF171717)
+private val MutedInkLight = androidx.compose.ui.graphics.Color(0xFF575757)
+private val AccentLight = androidx.compose.ui.graphics.Color(0xFF0369A1)
+private val AccentTextLight = androidx.compose.ui.graphics.Color(0xFF075985)
+private val AccentSoftLight = androidx.compose.ui.graphics.Color(0xFFF0F9FF)
+private val AmberLight = androidx.compose.ui.graphics.Color(0xFFB45309)
+private val AmberSoftLight = androidx.compose.ui.graphics.Color(0xFFFFFBEB)
+private val DangerLight = androidx.compose.ui.graphics.Color(0xFFB91C1C)
+
+private val CanvasDark = androidx.compose.ui.graphics.Color(0xFF0C0D10)
+private val SurfaceDark = androidx.compose.ui.graphics.Color(0xFF161921)
+private val SurfaceVariantDark = androidx.compose.ui.graphics.Color(0xFF1C202B)
+private val UserBubbleDark = androidx.compose.ui.graphics.Color(0xFF142233)
+private val BorderDark = androidx.compose.ui.graphics.Color(0xFF343B4A)
+private val BorderSubtleDark = androidx.compose.ui.graphics.Color(0xFF262B36)
+private val InkDark = androidx.compose.ui.graphics.Color(0xFFF3F4F6)
+private val MutedInkDark = androidx.compose.ui.graphics.Color(0xFF8B93A6)
+private val AccentButtonDark = androidx.compose.ui.graphics.Color(0xFF0284C7)
+private val AccentDark = androidx.compose.ui.graphics.Color(0xFF38BDF8)
+private val AccentSoftDark = androidx.compose.ui.graphics.Color(0xFF112333)
+private val AmberDark = androidx.compose.ui.graphics.Color(0xFFFBBF24)
+private val AmberSoftDark = androidx.compose.ui.graphics.Color(0xFF2B2212)
+private val DangerDark = androidx.compose.ui.graphics.Color(0xFFF87171)
 
 internal fun formatQuotaAmount(amount: Double?, currency: String = "USD"): String {
     if (amount == null) return "--"
@@ -66,11 +93,47 @@ internal fun formatQuotaAmount(amount: Double?, currency: String = "USD"): Strin
 fun OplLinkTheme(content: @Composable () -> Unit) {
     val dark = androidx.compose.foundation.isSystemInDarkTheme()
     val colors = if (dark) darkColorScheme(
-        primary = AccentDark, background = CanvasDark, surface = SurfaceDark, secondary = AmberDark,
-        error = androidx.compose.ui.graphics.Color(0xFFFFB4AB),
+        primary = AccentButtonDark,
+        onPrimary = androidx.compose.ui.graphics.Color.White,
+        primaryContainer = AccentSoftDark,
+        onPrimaryContainer = AccentDark,
+        secondary = AccentDark,
+        onSecondary = InkDark,
+        secondaryContainer = UserBubbleDark,
+        onSecondaryContainer = InkDark,
+        tertiary = AmberDark,
+        tertiaryContainer = AmberSoftDark,
+        onTertiaryContainer = AmberDark,
+        background = CanvasDark,
+        onBackground = InkDark,
+        surface = SurfaceDark,
+        onSurface = InkDark,
+        surfaceVariant = SurfaceVariantDark,
+        onSurfaceVariant = MutedInkDark,
+        outline = BorderDark,
+        outlineVariant = BorderSubtleDark,
+        error = DangerDark,
     ) else lightColorScheme(
-        primary = AccentLight, background = CanvasLight, surface = androidx.compose.ui.graphics.Color.White,
-        secondary = AmberLight, error = androidx.compose.ui.graphics.Color(0xFFB3261E),
+        primary = AccentLight,
+        onPrimary = androidx.compose.ui.graphics.Color.White,
+        primaryContainer = AccentSoftLight,
+        onPrimaryContainer = AccentTextLight,
+        secondary = AmberLight,
+        onSecondary = InkLight,
+        secondaryContainer = UserBubbleLight,
+        onSecondaryContainer = InkLight,
+        tertiary = AmberLight,
+        tertiaryContainer = AmberSoftLight,
+        onTertiaryContainer = AmberLight,
+        background = CanvasLight,
+        onBackground = InkLight,
+        surface = androidx.compose.ui.graphics.Color.White,
+        onSurface = InkLight,
+        surfaceVariant = SurfaceVariantLight,
+        onSurfaceVariant = MutedInkLight,
+        outline = BorderLight,
+        outlineVariant = BorderSubtleLight,
+        error = DangerLight,
     )
     MaterialTheme(colorScheme = colors, content = content)
 }
@@ -151,6 +214,10 @@ fun AppRoot(
             TopAppBar(
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OplBrandMark(
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
                         Text("OPL Link", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         model.selectedHost?.let { host ->
                             Surface(
@@ -163,6 +230,7 @@ fun AppRoot(
                                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 ) {
                                     HostDeviceGlyph(
+                                        platform = host.platform,
                                         hostName = host.name,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(13.dp),
@@ -181,7 +249,7 @@ fun AppRoot(
                 },
                 navigationIcon = {
                     if (widthClass == WindowWidthSizeClass.COMPACT &&
-                        (model.target?.thread != null || model.selectedHarness != null || model.selectedFilterId != null)
+                        (model.target?.thread != null || model.composingNew || model.selectedHarness != null || model.selectedFilterId != null)
                     ) {
                         TextButton(onClick = model::back) { Text("返回") }
                     }
@@ -227,7 +295,11 @@ fun AppRoot(
                             Text(if (updateAvailable != null) "新版本" else "更新")
                         }
                     }
-                    IconButton(onClick = model::refresh, enabled = !model.loading) { Text("↻", style = MaterialTheme.typography.titleLarge) }
+                    IconButton(
+                        onClick = model::refresh,
+                        enabled = !model.loading,
+                        modifier = Modifier.semantics { contentDescription = "刷新" },
+                    ) { Text("↻", style = MaterialTheme.typography.titleLarge) }
                     AccountTopActionPill(
                         profile = gatewayProfile,
                         showBalance = widthClass == WindowWidthSizeClass.EXPANDED,
@@ -243,10 +315,12 @@ fun AppRoot(
             val target = model.target
             val selected = model.selectedHost
             if (compact) {
-                BackHandler(enabled = target?.thread != null || model.selectedHarness != null || model.selectedFilterId != null) {
+                BackHandler(
+                    enabled = target?.thread != null || model.composingNew || model.selectedHarness != null || model.selectedFilterId != null,
+                ) {
                     model.back()
                 }
-                if (target?.thread != null && (model.detail != null || model.loading)) {
+                if ((target?.thread != null && (model.detail != null || model.loading)) || (target != null && model.composingNew)) {
                     ConversationPane(
                         model = model,
                         share = pendingShare,
@@ -305,7 +379,7 @@ fun AppRoot(
                             modelRefreshKey = Pair(gatewayProfile?.id, model.harnesses.size),
                             isSignedIn = gatewayProfile != null,
                         )
-                    } else if (selected == null || target?.thread == null) {
+                    } else if (selected == null || (target?.thread == null && !model.composingNew)) {
                         DirectoryPane(
                             model,
                             model::newConversation,
@@ -542,43 +616,61 @@ private fun ConnectionDiagnosticsDialog(
     onDismiss: () -> Unit,
 ) {
     val pathText = transportBadgeLabel(connected, loading, evidence)
+    val platformLabel = HostPlatformInfo.resolve(host.platform, host.name).displayLabel
+    var showTechnical by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("连接诊断 · ${host.name}") },
+        title = { Text("连接状态 · ${host.name}") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("当前路径：$pathText", style = MaterialTheme.typography.bodyMedium)
+                Text("设备类型：$platformLabel", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("当前路径：$pathText", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                 Text(
-                    "端到端加密：Noise_IK_25519_ChaChaPoly_SHA256（中继仅转发密文）",
+                    "安全保护：端到端加密已启用（云端仅转发密文，不读取正文）。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                evidence?.let {
+                if (!connected) {
                     Text(
-                        "本次会话流量：发送 ${formatByteCount(it.bytesSent)} · 接收 ${formatByteCount(it.bytesReceived)}",
+                        "当前未连接设备。可点击「重新连接」或确认原设备上的 OPL Link 服务状态。",
                         style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    val local = it.localCandidateType
-                    val remote = it.remoteCandidateType
-                    if (local != null && remote != null) {
+                }
+                TextButton(
+                    onClick = { showTechnical = !showTechnical },
+                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
+                ) {
+                    Text(if (showTechnical) "收起技术诊断详情" else "展开技术诊断详情")
+                }
+                if (showTechnical) {
+                    HorizontalDivider()
+                    Text(
+                        "协议套件：Noise_IK_25519_ChaChaPoly_SHA256",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    evidence?.let {
                         Text(
-                            "ICE 候选类型：本地 ${local.name} / 电脑 ${remote.name}",
+                            "本次会话流量：发送 ${formatByteCount(it.bytesSent)} · 接收 ${formatByteCount(it.bytesReceived)}",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        val local = it.localCandidateType
+                        val remote = it.remoteCandidateType
+                        if (local != null && remote != null) {
+                            Text(
+                                "ICE 候选类型：本地 ${local.name} / 设备 ${remote.name}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    } ?: if (connected) {
+                        Text(
+                            "正在采样实时传输路径与加密流量…",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                    }
-                } ?: if (connected) {
-                    Text(
-                        "正在采样实时传输路径与加密流量…",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    Text(
-                        "当前未连接电脑。可点击「重新连接」或确认目标主机上的 OPL Link 状态。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    } else Unit
                 }
             }
         },
@@ -599,9 +691,9 @@ private fun transportBadgeLabel(
     if (!connected) return if (loading) "连接中" else "未连接"
     return when (evidence?.selectedTransport) {
         TransportPath.lan -> "局域网直连"
-        TransportPath.p2p -> "互联网直连"
-        TransportPath.turn -> "TURN 中继"
-        TransportPath.relay -> "加密中转"
+        TransportPath.p2p -> "点对点直连"
+        TransportPath.turn -> "云端安全中转"
+        TransportPath.relay -> "云端安全中转"
         null -> "已连接"
     }
 }
@@ -624,7 +716,7 @@ private fun AccountTopActionPill(
     onClick: () -> Unit,
 ) {
     if (profile == null) {
-        TextButton(onClick = onClick) { Text("登录 OPL") }
+        TextButton(onClick = onClick) { Text("登录 OPL Cloud") }
         return
     }
     val text = buildString {
@@ -662,6 +754,22 @@ private fun AccountTopActionPill(
 }
 
 @Composable
+private fun OplBrandMark(
+    color: androidx.compose.ui.graphics.Color,
+    modifier: Modifier = Modifier.size(20.dp),
+) {
+    Canvas(modifier.semantics { contentDescription = "OPL Link" }) {
+        val outerStroke = 1.75.dp.toPx()
+        val innerStroke = 1.5.dp.toPx()
+        val radius = size.minDimension * 0.42f
+        val center = Offset(size.width * 0.5f, size.height * 0.5f)
+        drawCircle(color = color, radius = radius, center = center, style = Stroke(width = outerStroke))
+        drawCircle(color = color.copy(alpha = 0.45f), radius = radius * 0.52f, center = center, style = Stroke(width = innerStroke))
+        drawCircle(color = color, radius = size.minDimension * 0.11f, center = center)
+    }
+}
+
+@Composable
 private fun DesktopMonitorGlyph(color: androidx.compose.ui.graphics.Color, modifier: Modifier = Modifier.size(20.dp)) {
     Canvas(modifier) {
         val stroke = 2.dp.toPx()
@@ -688,34 +796,56 @@ private fun DesktopMonitorGlyph(color: androidx.compose.ui.graphics.Color, modif
 }
 
 @Composable
-private fun HostDeviceGlyph(
+internal fun HostDeviceGlyph(
+    platform: String? = null,
     hostName: String,
     color: androidx.compose.ui.graphics.Color,
     modifier: Modifier = Modifier.size(20.dp),
 ) {
-    val looksLikeTabletOrPhone = hostName.contains("android", ignoreCase = true) ||
-        hostName.contains("pad", ignoreCase = true) ||
-        hostName.contains("tablet", ignoreCase = true) ||
-        hostName.contains("xiaomi", ignoreCase = true)
-    if (looksLikeTabletOrPhone) {
-        Canvas(modifier) {
-            val stroke = 2.dp.toPx()
-            drawRoundRect(
+    val resolved = HostPlatformInfo.resolve(platform, hostName)
+    when (resolved.kind) {
+        HostPlatformKind.ANDROID -> {
+            Canvas(modifier.semantics { contentDescription = resolved.displayLabel }) {
+                val stroke = 2.dp.toPx()
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(size.width * 0.14f, size.height * 0.14f),
+                    size = Size(size.width * 0.72f, size.height * 0.72f),
+                    cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
+                    style = Stroke(width = stroke),
+                )
+                drawLine(
+                    color = color,
+                    start = Offset(size.width * 0.40f, size.height * 0.74f),
+                    end = Offset(size.width * 0.60f, size.height * 0.74f),
+                    strokeWidth = stroke,
+                )
+            }
+        }
+        HostPlatformKind.CLOUD -> {
+            Canvas(modifier.semantics { contentDescription = resolved.displayLabel }) {
+                val stroke = 2.dp.toPx()
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(size.width * 0.12f, size.height * 0.30f),
+                    size = Size(size.width * 0.76f, size.height * 0.46f),
+                    cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
+                    style = Stroke(width = stroke),
+                )
+                drawCircle(
+                    color = color,
+                    radius = size.minDimension * 0.15f,
+                    center = Offset(size.width * 0.44f, size.height * 0.32f),
+                    style = Stroke(width = stroke),
+                )
+            }
+        }
+        else -> {
+            DesktopMonitorGlyph(
                 color = color,
-                topLeft = Offset(size.width * 0.14f, size.height * 0.14f),
-                size = Size(size.width * 0.72f, size.height * 0.72f),
-                cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
-                style = Stroke(width = stroke),
-            )
-            drawLine(
-                color = color,
-                start = Offset(size.width * 0.40f, size.height * 0.74f),
-                end = Offset(size.width * 0.60f, size.height * 0.74f),
-                strokeWidth = stroke,
+                modifier = modifier.semantics { contentDescription = resolved.displayLabel },
             )
         }
-    } else {
-        DesktopMonitorGlyph(color = color, modifier = modifier)
     }
 }
 
@@ -803,7 +933,7 @@ private fun GatewayAccountCard(
                     )
                 }
                 Text(
-                    profile?.label ?: "登录 OPL Gateway",
+                    profile?.label ?: "登录 OPL Cloud",
                     modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
@@ -912,7 +1042,7 @@ private fun HostRail(
                         onClick = { onSelect(host) },
                         icon = {
                             val tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                            HostDeviceGlyph(host.name, tint)
+                            HostDeviceGlyph(host.platform, host.name, tint)
                         },
                         label = {
                             Text(
@@ -962,7 +1092,10 @@ private fun DirectoryPane(
         }
         HostAndHarnessSelector(model, onNew)
         if (model.selectedHost == null) EmptyState(
-            "连接一台电脑", "这里会显示远端 Mac、Linux 或平板 One Person Lab 上的 Codex、Claude Code、Antigravity 与 DeepSeek 会话。", "连接设备", openConnections,
+            "连接一台设备",
+            "这里会显示远端 Mac、Linux、Windows 或 Android 平板上的 Codex、Claude Code、Antigravity 与协作工作台会话。",
+            "连接设备",
+            openConnections,
         ) else ThreadListPane(model, Modifier.weight(1f).fillMaxWidth())
     }
 }
@@ -1039,8 +1172,30 @@ private fun HostAndHarnessSelector(
 
 @Composable
 private fun ThreadListPane(model: CompanionModel, modifier: Modifier = Modifier) {
-    Column(modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-        val groups = remember(model.threads) { CanonicalDirectory.group(model.threads) }
+    Column(modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        var searchQuery by remember(model.selectedHost?.key) { mutableStateOf("") }
+        if (model.threads.isNotEmpty() || searchQuery.isNotEmpty()) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it.take(120) },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                placeholder = { Text("筛选标题或目录…") },
+                trailingIcon = if (searchQuery.isNotEmpty()) ({
+                    TextButton(onClick = { searchQuery = "" }) { Text("清除") }
+                }) else null,
+            )
+        }
+        val query = searchQuery.trim()
+        val filteredThreads = remember(model.threads, query) {
+            if (query.isEmpty()) model.threads
+            else model.threads.filter { thread ->
+                thread.title.contains(query, ignoreCase = true) ||
+                    thread.projectLabel.contains(query, ignoreCase = true) ||
+                    thread.harnessId.contains(query, ignoreCase = true)
+            }
+        }
+        val groups = remember(filteredThreads) { CanonicalDirectory.group(filteredThreads) }
         val isAgyFilter = model.selectedFilterId == "antigravity"
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             groups.forEach { (project, rows) ->
@@ -1060,6 +1215,13 @@ private fun ThreadListPane(model: CompanionModel, modifier: Modifier = Modifier)
                         model.selectedFilterId == null -> Harness.canonicalDisplayName(thread.harnessId)
                         else -> null
                     }
+                    val statusBadge = when {
+                        thread.snapshot["status"]?.get("type")?.string == "active" -> "运行中"
+                        thread.archived -> "已归档"
+                        thread.readOnly -> "只读"
+                        else -> null
+                    }
+                    val updatedLabel = formatThreadTimestamp(thread.updatedAtMillis.toLong())
                     Surface(
                         shape = MaterialTheme.shapes.medium,
                         color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
@@ -1067,7 +1229,7 @@ private fun ThreadListPane(model: CompanionModel, modifier: Modifier = Modifier)
                     ) {
                         Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(thread.title, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            val meta = listOfNotNull(sourceBadge, if (thread.readOnly) "只读" else null)
+                            val meta = listOfNotNull(sourceBadge, statusBadge, updatedLabel)
                             if (meta.isNotEmpty()) {
                                 Text(
                                     meta.joinToString(" · "),
@@ -1080,16 +1242,29 @@ private fun ThreadListPane(model: CompanionModel, modifier: Modifier = Modifier)
                 }
             }
             if (model.loading && model.threads.isEmpty()) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-            if (!model.loading && model.threads.isEmpty()) item {
-                EmptyState(
-                    if (model.showArchived) "暂无归档会话" else "暂无会话",
-                    if (model.showArchived) "当前电脑下没有已归档的对话。" else "选择在线 Agent 开始对话，或刷新电脑状态。",
-                    null,
-                    {},
-                )
+            if (!model.loading && filteredThreads.isEmpty()) item {
+                val emptyTitle = when {
+                    query.isNotEmpty() -> "没有匹配的会话"
+                    model.showArchived -> "暂无归档会话"
+                    else -> "暂无会话"
+                }
+                val emptyDetail = when {
+                    query.isNotEmpty() -> "请尝试更换筛选关键词或清除搜索。"
+                    model.showArchived -> "当前设备下没有已归档的对话。"
+                    else -> "选择在线工具开始对话，或刷新设备状态。"
+                }
+                EmptyState(emptyTitle, emptyDetail, null, {})
             }
         }
     }
+}
+
+private fun formatThreadTimestamp(rawEpoch: Long): String? {
+    if (rawEpoch <= 0L) return null
+    val epochMs = if (rawEpoch in 1L..999_999_999_999L) rawEpoch * 1000L else rawEpoch
+    if (epochMs < 1_577_836_800_000L) return null
+    val formatter = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
+    return formatter.format(Date(epochMs))
 }
 
 private data class UnifiedHarnessEntry(

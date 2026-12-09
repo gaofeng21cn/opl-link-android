@@ -13,7 +13,7 @@ class HostError(
     val status: Int,
     val code: String? = null,
     val serverMessage: String? = null,
-) : IOException(serverMessage?.takeIf { it.isNotBlank() } ?: "电脑返回 HTTP $status")
+) : IOException(serverMessage?.takeIf { it.isNotBlank() } ?: "设备返回 HTTP $status")
 
 /** The connection is bound to exactly one transport epoch. Handles never migrate. */
 class HostConnection internal constructor(
@@ -60,8 +60,8 @@ class HostConnection internal constructor(
         if (method.mutates || resolved != null) {
             require(id == null || id == resolved)
             val harness = capabilities.harnesses.singleOrNull { it.id == resolved }
-                ?: throw WireException("请选择操作所属的电脑和 Harness")
-            require(harness.supports(method)) { "当前 Harness 不支持此操作" }
+                ?: throw WireException("请选择操作所属的设备和工具")
+            require(harness.supports(method)) { "当前工具暂不支持此操作" }
         }
         val routed = if (capabilities.legacyStudio) JsonValue.Object(payload.fields - "harnessId") else payload
         val result = json("invoke", LinkInvokeRequest(method, routed, requestId).toJson(),

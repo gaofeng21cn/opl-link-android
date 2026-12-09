@@ -25,7 +25,21 @@ fun PhoneAttachmentImport(
     onDismiss: () -> Unit,
 ) {
     val action = intent?.action
-    if (intent == null || targetLabel.isNullOrBlank() || action !in setOf(Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE)) return
+    if (intent == null || action !in setOf(Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE)) return
+    if (targetLabel.isNullOrBlank()) {
+        val dismiss by rememberUpdatedState(onDismiss)
+        var open by remember(intent) { mutableStateOf(true) }
+        if (!open) return
+        AlertDialog(
+            onDismissRequest = { open = false; dismiss() },
+            title = { Text("请先选择设备与对话") },
+            text = { Text("请先在左侧或上方选择目标设备并打开可写对话，然后再将分享内容加入消息草稿。") },
+            confirmButton = {
+                TextButton(onClick = { open = false; dismiss() }) { Text("知道了") }
+            },
+        )
+        return
+    }
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()

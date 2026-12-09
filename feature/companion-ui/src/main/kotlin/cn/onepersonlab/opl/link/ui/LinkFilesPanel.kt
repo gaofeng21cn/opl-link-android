@@ -6,22 +6,32 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import cn.onepersonlab.opl.link.protocol.CanonicalThread
 import cn.onepersonlab.opl.link.protocol.LinkInvokeMethod
 import cn.onepersonlab.opl.link.transport.HostConnection
 import cn.onepersonlab.opl.link.transport.LinkWorkspaceEntry
+import cn.onepersonlab.opl.link.transport.LinkWorkspaceGitStatus
 import cn.onepersonlab.opl.link.transport.downloadWorkspace
 import cn.onepersonlab.opl.link.transport.listWorkspace
 import cn.onepersonlab.opl.link.transport.previewWorkspace
+import cn.onepersonlab.opl.link.transport.readWorkspaceGit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -33,19 +43,23 @@ private data class Downloaded(val file: File)
 @Composable
 fun LinkFilesButton(connection: HostConnection, thread: CanonicalThread) {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val features = connection.capabilities.harnesses.singleOrNull { it.id == thread.harnessId }
     val canRead = features?.let {
         it.supports(LinkInvokeMethod.listThreadWorkspace, thread) &&
             it.supports(LinkInvokeMethod.readThreadWorkspaceFile, thread)
     } == true
+    val canGit = features?.supports(LinkInvokeMethod.readThreadWorkspaceGit, thread) == true
     val canDownload = connection.capabilities.legacyStudio || features?.let { "download" in it.capabilities } == true
-    if (!canRead) return
+    if (!canRead && !canGit) return
     var open by remember { mutableStateOf(false) }
+    var tab by remember(thread.harnessId, thread.canonicalThreadId) { mutableStateOf(if (canRead) "files" else "git") }
     var folder by remember(thread.harnessId, thread.canonicalThreadId) { mutableStateOf("") }
     var entries by remember { mutableStateOf<List<LinkWorkspaceEntry>>(emptyList()) }
     var selected by remember { mutableStateOf<LinkWorkspaceEntry?>(null) }
     var preview by remember { mutableStateOf<String?>(null) }
+    var gitStatus by remember(thread.harnessId, thread.canonicalThreadId) { mutableStateOf<LinkWorkspaceGitStatus?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var downloaded by remember { mutableStateOf<Downloaded?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -121,24 +135,161 @@ fun LinkFilesButton(connection: HostConnection, thread: CanonicalThread) {
         }
     }
 
-    TextButton(onClick = { open = true; load("") }) { Text("工作区文件") }
+    fun loadGit() {
+        if (!canGit) return
+        error = null
+        busy = true
+        scope.launch {
+            try { gitStatus = withContext(Dispatchers.IO) { connection.readWorkspaceGit(thread) } }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { error = "无法读取 Git 状态" }
+            finally { busy = false }
+        }
+    }
+
+    TextButton(onClick = {
+        open = true
+        if (tab == "git" || !canRead) {
+            tab = "git"
+            loadGit()
+        } else {
+            load("")
+        }
+    }) { Text("工作区") }
     if (open) AlertDialog(
         onDismissRequest = { if (!busy) open = false },
         title = { Text("工作区") },
         text = {
-            Column(Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState())) {
-                Text(thread.projectLabel)
-                if (folder.isNotEmpty()) TextButton(onClick = { load(folder.substringBeforeLast('/', "")) }) { Text("返回上一级") }
-                entries.forEach { entry ->
-                    if (entry.directory) TextButton(onClick = { load(entry.path) }) { Text("文件夹 · " + entry.name) }
-                    else Column(Modifier.fillMaxWidth().clickable(enabled = !busy) { previewFile(entry) }.padding(vertical = 4.dp)) {
-                        Text(entry.name, style = MaterialTheme.typography.bodyLarge)
-                        if (selected?.path == entry.path) {
-                            preview?.let { Text(it, maxLines = 20) }
-                            Row {
-                                if (canDownload) {
-                                    TextButton(onClick = { downloadFile(entry, false) }, enabled = !busy) { Text("保存") }
-                                    TextButton(onClick = { downloadFile(entry, true) }, enabled = !busy) { Text("分享") }
+            Column(Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(thread.projectLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (canRead && canGit) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = tab == "files",
+                            onClick = {
+                                tab = "files"
+                                if (entries.isEmpty() && error == null) load(folder)
+                            },
+                            label = { Text("文件") },
+                        )
+                        FilterChip(
+                            selected = tab == "git",
+                            onClick = {
+                                tab = "git"
+                                loadGit()
+                            },
+                            label = { Text("Git 变更") },
+                        )
+                    }
+                }
+                if (tab == "files" && canRead) {
+                    if (folder.isNotEmpty()) TextButton(onClick = { load(folder.substringBeforeLast('/', "")) }) { Text("返回上一级") }
+                    entries.forEach { entry ->
+                        if (entry.directory) TextButton(onClick = { load(entry.path) }) { Text("文件夹 · " + entry.name) }
+                        else Column(Modifier.fillMaxWidth().clickable(enabled = !busy) { previewFile(entry) }.padding(vertical = 4.dp)) {
+                            Text(entry.name, style = MaterialTheme.typography.bodyLarge)
+                            if (selected?.path == entry.path) {
+                                preview?.let { content ->
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                                    ) {
+                                        SelectionContainer {
+                                            Text(
+                                                content,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(max = 260.dp)
+                                                    .verticalScroll(rememberScrollState())
+                                                    .horizontalScroll(rememberScrollState())
+                                                    .padding(10.dp),
+                                                fontFamily = FontFamily.Monospace,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                softWrap = false,
+                                            )
+                                        }
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        TextButton(onClick = { clipboard.setText(AnnotatedString(content)) }) { Text("复制") }
+                                        if (canDownload) {
+                                            TextButton(onClick = { downloadFile(entry, false) }, enabled = !busy) { Text("保存") }
+                                            TextButton(onClick = { downloadFile(entry, true) }, enabled = !busy) { Text("分享") }
+                                        }
+                                    }
+                                }
+                                if (preview == null && canDownload) {
+                                    Row {
+                                        TextButton(onClick = { downloadFile(entry, false) }, enabled = !busy) { Text("保存") }
+                                        TextButton(onClick = { downloadFile(entry, true) }, enabled = !busy) { Text("分享") }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if (tab == "git" && canGit) {
+                    val git = gitStatus
+                    when {
+                        git == null && busy -> Text("正在同步 Git 状态…", style = MaterialTheme.typography.bodySmall)
+                        git == null -> Text("暂无 Git 状态信息。", style = MaterialTheme.typography.bodySmall)
+                        !git.available -> Text(git.reason ?: "当前目录不是 Git 仓库。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        else -> {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                Surface(shape = RoundedCornerShape(999.dp), color = MaterialTheme.colorScheme.primaryContainer) {
+                                    Text(
+                                        "分支：${git.branch}",
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    )
+                                }
+                                Text("${git.files.size} 处改动", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            if (git.files.isEmpty() && git.unstagedDiff.isBlank() && git.stagedDiff.isBlank()) {
+                                Text("当前工作区干净，暂无未提交改动。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            git.files.forEach { f ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .let { base ->
+                                            if (canRead && !f.deleted) base.clickable(enabled = !busy) {
+                                                tab = "files"
+                                                previewFile(LinkWorkspaceEntry(f.path.substringAfterLast('/'), f.path, false))
+                                            } else base
+                                        }
+                                        .padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(f.path, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                                    Surface(shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+                                        Text(f.status, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                            listOf("未暂存差异" to git.unstagedDiff, "已暂存差异" to git.stagedDiff).forEach { (diffLabel, diffText) ->
+                                if (diffText.isNotBlank()) {
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text(diffLabel, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                                        TextButton(onClick = { clipboard.setText(AnnotatedString(diffText)) }) { Text("复制 Diff") }
+                                    }
+                                    Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(8.dp)) {
+                                        SelectionContainer {
+                                            Text(
+                                                diffText,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(max = 220.dp)
+                                                    .verticalScroll(rememberScrollState())
+                                                    .horizontalScroll(rememberScrollState())
+                                                    .padding(10.dp),
+                                                fontFamily = FontFamily.Monospace,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                softWrap = false,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
