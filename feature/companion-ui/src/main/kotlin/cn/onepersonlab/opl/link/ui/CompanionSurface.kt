@@ -853,6 +853,7 @@ internal fun HostDeviceGlyph(
 private fun AccountStatPill(
     label: String,
     value: String,
+    secondary: String? = null,
     highlighted: Boolean,
     modifier: Modifier = Modifier,
 ) {
@@ -883,6 +884,15 @@ private fun AccountStatPill(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (!secondary.isNullOrBlank()) {
+                Text(
+                    secondary,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
@@ -963,22 +973,18 @@ private fun GatewayAccountCard(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    val todayTokens = usage?.todayTokens
                     AccountStatPill(
                         label = "余额",
                         value = formatQuotaAmount(profile.balance, currency),
+                        secondary = if (todayTokens != null) "OPL Cloud" else null,
                         highlighted = true,
                         modifier = Modifier.weight(1f),
                     )
-                    val todayValue = buildString {
-                        append(formatQuotaAmount(usage?.todayCost, currency))
-                        usage?.todayTokens?.let { tokens ->
-                            append(" · ")
-                            append(formatCompactTokens(tokens))
-                        }
-                    }
                     AccountStatPill(
                         label = "今日用量",
-                        value = todayValue,
+                        value = formatQuotaAmount(usage?.todayCost, currency),
+                        secondary = todayTokens?.let { "${formatCompactTokens(it)} tok" },
                         highlighted = false,
                         modifier = Modifier.weight(1f),
                     )
